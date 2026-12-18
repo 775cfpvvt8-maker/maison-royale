@@ -1,0 +1,437 @@
+// Mobilier et objets détaillés (modèles construits en code). Repère local : posé au sol (y=0),
+// centré, le dos vers +Z et la face avant vers -Z. Chaque fonction renvoie une géométrie colorée.
+import * as THREE from 'three';
+import { ColorBuilder, roundedBox } from './geo.js';
+
+const C = () => new ColorBuilder();
+const rb = (b, w, h, d, col, x, y, z, r = 0.03, rot) => b.add(roundedBox(w, h, d, r), col, [x, y, z], rot);
+const dk = (c, k = 0.7) => new THREE.Color(c).multiplyScalar(k).getHex();
+
+export const PAL = {
+  oak: 0xb3834f, walnut: 0x6b4a2e, white: 0xf1f0ec, black: 0x1b1c1f, steel: 0xb9bec4, gold: 0xc8a24a,
+  concrete: 0x9a9b9d, glassDark: 0x22313f, felt: 0x1f6b45, cream: 0xf3ead7,
+};
+
+export function sofa(w, d, color, accent) {
+  const b = C();
+  const legs = PAL.black;
+  rb(b, w, 0.22, d, dk(color, 0.85), 0, 0.2, 0, 0.05);             // base
+  const n = w > 1.8 ? 3 : 2, cw = (w - 0.36) / n;
+  for (let i = 0; i < n; i++) rb(b, cw - 0.02, 0.14, d - 0.3, color, -w / 2 + 0.18 + cw * (i + 0.5), 0.38, -0.08, 0.05); // assises
+  for (let i = 0; i < n; i++) rb(b, cw - 0.02, 0.42, 0.2, color, -w / 2 + 0.18 + cw * (i + 0.5), 0.6, d / 2 - 0.16, 0.07, [-0.12, 0, 0]); // dossiers
+  rb(b, 0.18, 0.52, d, dk(color, 0.9), -w / 2 + 0.09, 0.36, 0, 0.06);  // accoudoirs
+  rb(b, 0.18, 0.52, d, dk(color, 0.9), w / 2 - 0.09, 0.36, 0, 0.06);
+  for (const x of [-w / 2 + 0.1, w / 2 - 0.1]) for (const z of [-d / 2 + 0.1, d / 2 - 0.1]) b.cyl(0.02, 0.015, 0.1, legs, [x, 0.05, z]);
+  rb(b, 0.36, 0.34, 0.12, accent, -w / 2 + 0.4, 0.6, d / 2 - 0.32, 0.06, [-0.3, 0.3, 0]);  // coussins déco
+  rb(b, 0.36, 0.34, 0.12, accent, w / 2 - 0.4, 0.6, d / 2 - 0.32, 0.06, [-0.3, -0.3, 0]);
+  return b.build();
+}
+
+export function coffeeTable(w, d) {
+  const b = C();
+  rb(b, w, 0.05, d, PAL.oak, 0, 0.4, 0, 0.02);
+  rb(b, w - 0.1, 0.03, d - 0.1, PAL.walnut, 0, 0.12, 0, 0.01);
+  for (const x of [-w / 2 + 0.06, w / 2 - 0.06]) for (const z of [-d / 2 + 0.06, d / 2 - 0.06]) b.box(0.035, 0.38, 0.035, PAL.black, [x, 0.2, z]);
+  // objets posés
+  rb(b, 0.22, 0.04, 0.16, 0xc0392b, -w / 4, 0.445, 0.05, 0.005); rb(b, 0.2, 0.03, 0.15, 0x2c3e50, -w / 4, 0.48, 0.05, 0.005);
+  b.cyl(0.035, 0.03, 0.09, PAL.white, [w / 4, 0.47, -0.05], [0, 0, 0], 12);
+  b.sphere(0.06, 0x3e8e41, [w / 4 - 0.15, 0.48, 0.08], [1, 0.8, 1], 8);
+  return b.build();
+}
+
+export function tvUnit(w, d) {
+  const b = C();
+  rb(b, w, 0.42, d, PAL.walnut, 0, 0.27, 0, 0.02);
+  for (let i = 0; i < 3; i++) rb(b, w / 3 - 0.03, 0.34, 0.02, PAL.oak, -w / 3 + i * w / 3, 0.27, -d / 2 - 0.005, 0.005);
+  for (const x of [-w / 2 + 0.08, w / 2 - 0.08]) b.box(0.03, 0.06, d - 0.1, PAL.black, [x, 0.03, 0]);
+  // téléviseur
+  const tw = Math.min(w - 0.1, 1.5), th = tw * 0.56;
+  rb(b, tw, th, 0.04, PAL.black, 0, 0.52 + th / 2 + 0.06, 0.04, 0.01);
+  b.box(tw - 0.04, th - 0.04, 0.005, 0x0f2238, [0, 0.52 + th / 2 + 0.06, 0.018]);
+  b.box(0.3, 0.02, 0.16, PAL.black, [0, 0.49, 0.03]); b.box(0.05, 0.08, 0.03, PAL.black, [0, 0.53, 0.05]);
+  b.box(0.4, 0.07, 0.08, 0x2a2a2a, [0, 0.52, -0.08]); // barre de son
+  return b.build();
+}
+
+export function bookshelf(w, d, rnd) {
+  const b = C();
+  const h = 1.95, wood = PAL.oak;
+  rb(b, 0.03, h, d, wood, -w / 2 + 0.015, h / 2, 0, 0.005); rb(b, 0.03, h, d, wood, w / 2 - 0.015, h / 2, 0, 0.005);
+  b.box(w, h, 0.02, dk(wood, 0.8), [0, h / 2, d / 2 - 0.01]);
+  const cols = [0xc0392b, 0x2980b9, 0x27ae60, 0xf39c12, 0x8e44ad, 0xecf0f1, 0x2c3e50, 0xd35400];
+  for (let k = 0; k < 5; k++) {
+    const y = 0.02 + k * 0.47;
+    b.box(w - 0.04, 0.025, d, wood, [0, y, 0]);
+    if (k === 4) break;
+    let x = -w / 2 + 0.05;
+    while (x < w / 2 - 0.1) {
+      if (rnd() < 0.12) { // vase / objet déco
+        b.cyl(0.04, 0.05, 0.18, cols[Math.floor(rnd() * cols.length)], [x + 0.06, y + 0.1, 0], [0, 0, 0], 10); x += 0.16; continue;
+      }
+      const bw = 0.03 + rnd() * 0.04, bh = 0.24 + rnd() * 0.14;
+      b.box(bw, bh, d * 0.8, cols[Math.floor(rnd() * cols.length)], [x + bw / 2, y + 0.0125 + bh / 2, 0], [0, 0, rnd() < 0.08 ? 0.25 : 0]);
+      x += bw + 0.005;
+    }
+  }
+  return b.build();
+}
+
+export function bed(w, d, color, rnd) {
+  const b = C();
+  rb(b, w + 0.08, 0.28, d + 0.04, PAL.walnut, 0, 0.18, 0, 0.03);
+  rb(b, w, 0.22, d - 0.06, PAL.white, 0, 0.42, -0.02, 0.06);                 // matelas
+  rb(b, w + 0.04, 0.12, d * 0.62, color, 0, 0.52, -d * 0.18, 0.05);          // couette
+  rb(b, w + 0.06, 0.06, d * 0.2, dk(color, 0.8), 0, 0.555, -d * 0.42, 0.03);  // plaid
+  for (const x of w > 1.2 ? [-w / 4, w / 4] : [0]) rb(b, w > 1.2 ? w / 2 - 0.12 : w - 0.2, 0.14, 0.34, PAL.cream, x, 0.6, d / 2 - 0.32, 0.06, [-0.25, 0, 0]);
+  rb(b, w + 0.12, 1.0, 0.1, dk(color, 0.55), 0, 0.65, d / 2 + 0.02, 0.04);    // tête de lit capitonnée
+  for (let i = 0; i < 4; i++) b.box(0.01, 0.75, 0.01, dk(color, 0.4), [-w / 2 + (i + 1) * w / 5, 0.7, d / 2 - 0.035]);
+  for (const x of [-w / 2, w / 2]) for (const z of [-d / 2, d / 2]) b.box(0.05, 0.08, 0.05, PAL.black, [x, 0.04, z]);
+  return b.build();
+}
+
+export function nightstand() {
+  const b = C();
+  rb(b, 0.45, 0.5, 0.4, PAL.oak, 0, 0.3, 0, 0.02);
+  rb(b, 0.4, 0.18, 0.02, PAL.walnut, 0, 0.42, -0.2, 0.005); b.box(0.1, 0.015, 0.02, PAL.gold, [0, 0.42, -0.215]);
+  for (const x of [-0.18, 0.18]) for (const z of [-0.15, 0.15]) b.box(0.025, 0.05, 0.025, PAL.black, [x, 0.025, z]);
+  // lampe de chevet
+  b.cyl(0.07, 0.08, 0.04, PAL.gold, [0, 0.57, 0.05]); b.cyl(0.01, 0.01, 0.25, PAL.gold, [0, 0.7, 0.05]);
+  b.cyl(0.08, 0.12, 0.16, PAL.cream, [0, 0.87, 0.05], [0, 0, 0], 16);
+  return b.build();
+}
+
+export function wardrobe(w, d) {
+  const b = C();
+  rb(b, w, 2.05, d, PAL.white, 0, 1.06, 0, 0.02);
+  b.box(0.008, 1.95, 0.01, 0xcfcfcf, [0, 1.06, -d / 2 - 0.003]);
+  for (const x of [-0.05, 0.05]) b.box(0.02, 0.5, 0.025, PAL.black, [x, 1.1, -d / 2 - 0.02]);
+  b.box(w, 0.04, d, PAL.black, [0, 0.02, 0]);
+  return b.build();
+}
+
+export function kitchenRun(w, d, rnd) {
+  const b = C();
+  const front = [0x2f3b45, 0xe9e5dc, 0x55664a][Math.floor(rnd() * 3)];
+  rb(b, w, 0.82, d - 0.04, front, 0, 0.47, 0.02, 0.01);
+  b.box(w, 0.08, d - 0.1, PAL.black, [0, 0.04, 0.05]);                         // socle
+  const n = Math.max(2, Math.round(w / 0.6));
+  for (let i = 0; i < n; i++) {
+    const x = -w / 2 + (i + 0.5) * w / n;
+    b.box(w / n - 0.012, 0.7, 0.01, dk(front, 0.92), [x, 0.47, -d / 2 + 0.015]);
+    b.box(w / n * 0.5, 0.015, 0.025, PAL.steel, [x, 0.79, -d / 2 + 0.0]);      // poignées
+  }
+  rb(b, w + 0.02, 0.04, d + 0.02, 0x2b2b2e, 0, 0.9, 0, 0.008);                  // plan de travail
+  // évier + robinet
+  const sx = -w / 4;
+  b.box(0.5, 0.01, 0.38, PAL.steel, [sx, 0.921, -0.02]);
+  b.box(0.44, 0.012, 0.32, 0x6b7076, [sx, 0.925, -0.02]);
+  b.cyl(0.015, 0.015, 0.3, PAL.steel, [sx, 1.07, 0.16]); b.cyl(0.012, 0.012, 0.18, PAL.steel, [sx, 1.21, 0.08], [Math.PI / 2, 0, 0]);
+  // plaque de cuisson
+  const cx = w / 4;
+  b.box(0.58, 0.01, 0.5, 0x111214, [cx, 0.925, -0.02]);
+  for (const [ox, oz] of [[-0.14, -0.12], [0.14, -0.12], [-0.14, 0.1], [0.14, 0.1]]) b.add(new THREE.TorusGeometry(0.07, 0.006, 4, 18), 0x553333, [cx + ox, 0.932, -0.02 + oz], [Math.PI / 2, 0, 0]);
+  // meubles hauts + hotte (contre le mur)
+  rb(b, w, 0.7, 0.35, front, 0, 1.85, d / 2 - 0.175, 0.01);
+  for (let i = 0; i < n; i++) b.box(w / n * 0.4, 0.015, 0.02, PAL.steel, [-w / 2 + (i + 0.5) * w / n, 1.53, d / 2 - 0.36]);
+  b.box(0.6, 0.1, 0.45, PAL.steel, [cx, 1.45, d / 2 - 0.25]);
+  b.box(0.25, 0.4, 0.2, PAL.steel, [cx, 1.7, d / 2 - 0.1]);
+  // objets
+  b.cyl(0.08, 0.07, 0.14, 0xb03a2e, [w / 2 - 0.25, 0.99, 0.05], [0, 0, 0], 14);
+  b.cyl(0.05, 0.05, 0.2, PAL.steel, [w / 2 - 0.45, 1.02, 0.12], [0, 0, 0], 10);
+  return b.build();
+}
+
+export function fridge(w, d) {
+  const b = C();
+  rb(b, w, 1.9, d, PAL.steel, 0, 0.95, 0, 0.03);
+  b.box(w - 0.02, 0.008, 0.01, 0x6b7076, [0, 1.25, -d / 2 - 0.002]);
+  b.box(0.025, 0.45, 0.04, 0x2b2b2b, [-w / 2 + 0.07, 1.55, -d / 2 - 0.03]);
+  b.box(0.025, 0.6, 0.04, 0x2b2b2b, [-w / 2 + 0.07, 0.8, -d / 2 - 0.03]);
+  b.box(0.12, 0.18, 0.005, 0x1b2733, [w / 4, 1.45, -d / 2 - 0.004]); // écran
+  return b.build();
+}
+
+export function diningTable(w, d) {
+  const b = C();
+  rb(b, w, 0.05, d, PAL.oak, 0, 0.74, 0, 0.02);
+  for (const x of [-w / 2 + 0.12, w / 2 - 0.12]) { b.box(0.05, 0.7, 0.05, PAL.black, [x, 0.36, -d / 2 + 0.12]); b.box(0.05, 0.7, 0.05, PAL.black, [x, 0.36, d / 2 - 0.12]); b.box(0.04, 0.04, d - 0.24, PAL.black, [x, 0.05, 0]); }
+  b.cyl(0.1, 0.07, 0.12, PAL.white, [0, 0.83, 0], [0, 0, 0], 14); b.sphere(0.09, 0x6ab04c, [0, 0.95, 0], [1, 0.7, 1], 8);
+  for (const x of [-w / 4, w / 4]) { b.cyl(0.12, 0.12, 0.012, PAL.white, [x, 0.772, -d / 4], [0, 0, 0], 16); b.cyl(0.12, 0.12, 0.012, PAL.white, [x, 0.772, d / 4], [0, 0, 0], 16); }
+  return b.build();
+}
+
+export function chair(color = PAL.oak) {
+  const b = C();
+  rb(b, 0.44, 0.05, 0.44, color, 0, 0.46, 0, 0.02);
+  rb(b, 0.42, 0.36, 0.04, color, 0, 0.72, 0.2, 0.02, [-0.1, 0, 0]);
+  for (const x of [-0.19, 0.19]) for (const z of [-0.19, 0.19]) b.box(0.03, 0.45, 0.03, PAL.black, [x, 0.22, z]);
+  return b.build();
+}
+
+export function bathtub(w, d) {
+  const b = C();
+  rb(b, w, 0.58, d, PAL.white, 0, 0.29, 0, 0.08);
+  rb(b, w - 0.16, 0.04, d - 0.16, 0x9ac7d8, 0, 0.5, 0, 0.06); // eau
+  b.cyl(0.015, 0.015, 0.25, PAL.steel, [w / 2 - 0.12, 0.7, d / 2 - 0.05]);
+  b.cyl(0.012, 0.012, 0.15, PAL.steel, [w / 2 - 0.12, 0.82, d / 2 - 0.12], [Math.PI / 2, 0, 0]);
+  return b.build();
+}
+
+export function toilet() {
+  const b = C();
+  b.cyl(0.14, 0.12, 0.38, PAL.white, [0, 0.19, -0.05], [0, 0, 0], 16);
+  b.cyl(0.2, 0.18, 0.06, PAL.white, [0, 0.41, -0.08], [0, 0, 0], 18);
+  b.add(new THREE.TorusGeometry(0.15, 0.025, 6, 18), PAL.white, [0, 0.45, -0.08], [Math.PI / 2, 0, 0]);
+  rb(b, 0.42, 0.4, 0.18, PAL.white, 0, 0.62, 0.17, 0.04);
+  b.box(0.06, 0.02, 0.04, PAL.steel, [0, 0.83, 0.17]);
+  return b.build();
+}
+
+export function vanity(w) {
+  const b = C();
+  rb(b, w, 0.55, 0.46, PAL.walnut, 0, 0.55, 0, 0.02);
+  rb(b, w + 0.02, 0.05, 0.48, PAL.white, 0, 0.85, 0, 0.01);
+  b.cyl(0.18, 0.14, 0.1, PAL.white, [0, 0.92, -0.02], [0, 0, 0], 18);
+  b.cyl(0.012, 0.012, 0.2, PAL.steel, [0, 1.0, 0.15]); b.cyl(0.01, 0.01, 0.1, PAL.steel, [0, 1.1, 0.1], [Math.PI / 2, 0, 0]);
+  rb(b, w * 0.8, 0.8, 0.03, 0xc9dbe3, 0, 1.65, 0.22, 0.015);  // miroir
+  rb(b, w * 0.82, 0.82, 0.02, PAL.black, 0, 1.65, 0.235, 0.01);
+  return b.build();
+}
+
+export function desk(w, d, rnd) {
+  const b = C();
+  rb(b, w, 0.04, d, PAL.white, 0, 0.74, 0, 0.01);
+  for (const x of [-w / 2 + 0.05, w / 2 - 0.05]) { b.box(0.04, 0.72, d - 0.1, PAL.black, [x, 0.36, 0]); }
+  // écrans
+  const two = w > 1.3;
+  for (const x of two ? [-0.28, 0.28] : [0]) {
+    rb(b, 0.55, 0.33, 0.03, PAL.black, x, 1.06, d / 2 - 0.2, 0.01, [0, x ? -Math.sign(x) * 0.25 : 0, 0]);
+    b.box(0.51, 0.29, 0.005, 0x1b3a5c, [x, 1.06, d / 2 - 0.218]);
+    b.box(0.04, 0.16, 0.04, PAL.black, [x, 0.84, d / 2 - 0.18]);
+  }
+  b.box(0.42, 0.02, 0.14, 0x2b2b2b, [0, 0.77, -0.05]);       // clavier
+  rb(b, 0.06, 0.025, 0.1, 0x2b2b2b, 0.3, 0.775, -0.05, 0.01);  // souris
+  rb(b, 0.2, 0.42, 0.42, 0x15161a, -w / 2 + 0.2, 0.24, 0.0, 0.02); // tour PC
+  b.box(0.01, 0.3, 0.005, 0x00e5ff, [-w / 2 + 0.31, 0.26, -0.211]);
+  return b.build();
+}
+
+export function officeChair(color) {
+  const b = C();
+  rb(b, 0.5, 0.08, 0.48, color, 0, 0.5, 0, 0.03);
+  rb(b, 0.46, 0.6, 0.08, color, 0, 0.88, 0.24, 0.04, [-0.12, 0, 0]);
+  b.cyl(0.025, 0.025, 0.35, PAL.black, [0, 0.3, 0]);
+  for (let i = 0; i < 5; i++) { const a = i / 5 * Math.PI * 2; b.box(0.03, 0.03, 0.3, PAL.black, [Math.sin(a) * 0.15, 0.06, Math.cos(a) * 0.15], [0, a, 0]); b.sphere(0.03, PAL.black, [Math.sin(a) * 0.3, 0.03, Math.cos(a) * 0.3], 1, 6); }
+  for (const x of [-0.27, 0.27]) b.box(0.04, 0.2, 0.3, PAL.black, [x, 0.62, 0.02]);
+  return b.build();
+}
+
+export function poolTable(w, d) {
+  const b = C();
+  rb(b, w, 0.18, d, PAL.walnut, 0, 0.72, 0, 0.04);
+  b.box(w - 0.2, 0.02, d - 0.2, PAL.felt, [0, 0.815, 0]);
+  for (const x of [-w / 2 + 0.15, w / 2 - 0.15]) for (const z of [-d / 2 + 0.15, d / 2 - 0.15]) b.cyl(0.07, 0.09, 0.64, PAL.walnut, [x, 0.32, z], [0, 0, 0], 10);
+  const cols = [0xffffff, 0xf1c40f, 0x2980b9, 0xc0392b, 0x8e44ad, 0xe67e22, 0x27ae60, 0x111111];
+  cols.forEach((c, i) => b.sphere(0.03, c, [-0.2 + (i % 4) * 0.07, 0.85, -0.1 + Math.floor(i / 4) * 0.07], 1, 8));
+  b.cyl(0.008, 0.012, 1.4, 0xd2a86c, [0.2, 0.84, 0.25], [0, 0.4, Math.PI / 2], 6);
+  return b.build();
+}
+
+export function arcade(color) {
+  const b = C();
+  rb(b, 0.7, 1.8, 0.75, PAL.black, 0, 0.9, 0, 0.03);
+  rb(b, 0.72, 0.14, 0.4, color, 0, 1.7, -0.18, 0.02);
+  b.box(0.56, 0.45, 0.02, 0x0b2a4a, [0, 1.3, -0.3], [0.2, 0, 0]);
+  rb(b, 0.66, 0.06, 0.3, 0x2b2b2b, 0, 0.98, -0.38, 0.01);
+  for (let i = 0; i < 4; i++) b.cyl(0.025, 0.025, 0.02, [0xe74c3c, 0xf1c40f, 0x2ecc71, 0x3498db][i], [0.02 + i * 0.07, 1.02, -0.4], [0, 0, 0], 8);
+  b.sphere(0.03, 0xe74c3c, [-0.18, 1.06, -0.4], 1, 8);
+  b.box(0.69, 0.5, 0.01, color, [0, 0.45, -0.376]);
+  return b.build();
+}
+
+export function crate(s) {
+  const b = C();
+  const wood = 0xa47a48, dark = 0x6e4f2c;
+  b.box(s, s, s, wood, [0, s / 2, 0]);
+  for (const sgn of [-1, 1]) for (const ax of ['x', 'z']) {
+    const p = ax === 'x' ? [sgn * (s / 2 + 0.005), s / 2, 0] : [0, s / 2, sgn * (s / 2 + 0.005)];
+    const thin = ax === 'x' ? [0.012, s, 0.09] : [0.09, s, 0.012];
+    // cadre + diagonale
+    b.box(...(ax === 'x' ? [0.014, 0.09, s] : [s, 0.09, 0.014]), dark, [p[0], s - 0.045, p[2]]);
+    b.box(...(ax === 'x' ? [0.014, 0.09, s] : [s, 0.09, 0.014]), dark, [p[0], 0.045, p[2]]);
+    b.box(...thin, dark, [p[0] + (ax === 'x' ? 0 : -s / 2 + 0.045), s / 2, p[2] + (ax === 'x' ? -s / 2 + 0.045 : 0)]);
+    b.box(...thin, dark, [p[0] + (ax === 'x' ? 0 : s / 2 - 0.045), s / 2, p[2] + (ax === 'x' ? s / 2 - 0.045 : 0)]);
+    b.box(...(ax === 'x' ? [0.012, s * 1.3, 0.08] : [0.08, s * 1.3, 0.012]), dark, [p[0], s / 2, p[2]], ax === 'x' ? [0.78, 0, 0] : [0, 0, 0.78]);
+  }
+  b.box(s - 0.02, 0.012, s - 0.02, dark, [0, s + 0.004, 0]);
+  return b.build();
+}
+
+export function barrel(color = 0x2e6da4) {
+  const b = C();
+  b.cyl(0.3, 0.3, 0.9, color, [0, 0.45, 0], [0, 0, 0], 18);
+  for (const y of [0.15, 0.45, 0.75]) b.add(new THREE.TorusGeometry(0.302, 0.015, 4, 20), dk(color, 0.6), [0, y, 0], [Math.PI / 2, 0, 0]);
+  b.cyl(0.27, 0.27, 0.01, dk(color, 0.8), [0, 0.905, 0], [0, 0, 0], 18);
+  return b.build();
+}
+
+export function plant(rnd, big = false) {
+  const b = C();
+  const pot = [0xb5563a, PAL.white, 0x2b2b2b, 0xc9b79c][Math.floor(rnd() * 4)];
+  const h = big ? 0.5 : 0.36;
+  b.cyl(0.2, 0.15, h, pot, [0, h / 2, 0], [0, 0, 0], 16);
+  b.cyl(0.18, 0.18, 0.02, 0x3b2a1a, [0, h - 0.01, 0], [0, 0, 0], 14);
+  const n = big ? 12 : 8;
+  for (let i = 0; i < n; i++) {
+    const a = i / n * Math.PI * 2 + rnd(), l = 0.35 + rnd() * (big ? 0.6 : 0.3);
+    b.add(new THREE.ConeGeometry(0.06, l, 4), [0x3e8e41, 0x2f7d32, 0x4caf50][i % 3], [Math.sin(a) * 0.08, h + l / 2 - 0.05, Math.cos(a) * 0.08], [Math.cos(a) * 0.4, 0, -Math.sin(a) * 0.4], [1, 1, 0.35]);
+  }
+  return b.build();
+}
+
+export function floorLamp() {
+  const b = C();
+  b.cyl(0.16, 0.18, 0.03, PAL.black, [0, 0.015, 0], [0, 0, 0], 16);
+  b.cyl(0.012, 0.012, 1.5, PAL.black, [0, 0.77, 0]);
+  b.cyl(0.14, 0.22, 0.3, PAL.cream, [0, 1.6, 0], [0, 0, 0], 18);
+  return b.build();
+}
+
+export function rugBorder() { return null; }
+
+// --------------------------------------------------------------- extérieur
+export function car(color) {
+  const b = C();
+  const glass = 0x1d2a36, tire = 0x141414, rim = 0xc9ced4, chrome = 0xd8dde2;
+  rb(b, 1.8, 0.6, 4.3, color, 0, 0.62, 0, 0.18);                     // carrosserie
+  rb(b, 1.62, 0.55, 2.2, color, 0, 1.15, 0.2, 0.2);                  // habitacle
+  b.box(1.5, 0.42, 0.02, glass, [0, 1.13, -0.91], [-0.55, 0, 0]);    // pare-brise
+  b.box(1.5, 0.4, 0.02, glass, [0, 1.13, 1.31], [0.6, 0, 0]);        // lunette arrière
+  for (const x of [-0.815, 0.815]) b.box(0.02, 0.36, 1.9, glass, [x, 1.16, 0.2]); // vitres latérales
+  for (const x of [-0.8, 0.8]) for (const z of [-1.35, 1.35]) {
+    b.cyl(0.34, 0.34, 0.24, tire, [x * 1.0, 0.34, z], [0, 0, Math.PI / 2], 18);
+    b.cyl(0.2, 0.2, 0.25, rim, [x * 1.0, 0.34, z], [0, 0, Math.PI / 2], 10);
+  }
+  for (const x of [-0.6, 0.6]) { b.box(0.38, 0.12, 0.03, 0xfff6d5, [x, 0.75, -2.15]); b.box(0.36, 0.1, 0.03, 0xd62424, [x, 0.78, 2.15]); }
+  b.box(0.9, 0.18, 0.03, 0x1b1b1b, [0, 0.55, -2.16]);                // calandre
+  b.box(0.5, 0.12, 0.02, 0xf0f0f0, [0, 0.45, 2.17]);                 // plaque
+  b.box(1.82, 0.12, 4.32, 0x1b1b1b, [0, 0.33, 0]);                   // bas de caisse
+  for (const x of [-0.95, 0.95]) b.box(0.12, 0.08, 0.16, color, [x, 1.0, -0.75]); // rétros
+  b.box(1.4, 0.02, 0.02, chrome, [0, 0.95, -2.16]);
+  return b.build();
+}
+
+export function treeBroad(rnd, scale = 1) {
+  const b = C();
+  const trunkH = 2.2 * scale;
+  b.cyl(0.14 * scale, 0.24 * scale, trunkH, 0x5a3d26, [0, trunkH / 2, 0], [0, 0, 0], 8);
+  b.cyl(0.07 * scale, 0.1 * scale, 1.0 * scale, 0x5a3d26, [0.35 * scale, trunkH + 0.2 * scale, 0], [0, 0, -0.6], 6);
+  const greens = [0x2f6f2a, 0x3d8b35, 0x2a5e26, 0x4b9a3c];
+  for (let i = 0; i < 7; i++) {
+    const a = rnd() * Math.PI * 2, r = (0.4 + rnd() * 0.7) * scale;
+    const s = (0.9 + rnd() * 0.6) * scale;
+    b.add(new THREE.IcosahedronGeometry(1, 1), greens[i % 4], [Math.cos(a) * r, trunkH + (0.6 + rnd() * 1.3) * scale, Math.sin(a) * r], [rnd(), rnd(), 0], [s, s * 0.85, s]);
+  }
+  return b.build();
+}
+
+export function treePine(rnd, scale = 1) {
+  const b = C();
+  b.cyl(0.12 * scale, 0.2 * scale, 1.4 * scale, 0x4e3420, [0, 0.7 * scale, 0], [0, 0, 0], 7);
+  const g = [0x1f4d2b, 0x2a5f35, 0x24563a];
+  for (let i = 0; i < 4; i++) {
+    const r = (1.6 - i * 0.33) * scale, h = (1.8 - i * 0.2) * scale;
+    b.add(new THREE.ConeGeometry(r, h, 9), g[i % 3], [0, (1.4 + i * 1.0 + h / 2 - 0.3) * scale, 0], [0, rnd() * 3, 0]);
+  }
+  return b.build();
+}
+
+export function bush(rnd, s = 1, flowers = false) {
+  const b = C();
+  for (let i = 0; i < 4; i++) {
+    const a = rnd() * 6.28, r = rnd() * 0.3 * s;
+    b.add(new THREE.IcosahedronGeometry(0.45 * s, 1), [0x2f6f2a, 0x3b7f33][i % 2], [Math.cos(a) * r, 0.35 * s, Math.sin(a) * r], [rnd(), rnd(), 0], [1, 0.8, 1]);
+  }
+  if (flowers) for (let i = 0; i < 10; i++) {
+    const a = rnd() * 6.28, r = 0.35 * s;
+    b.sphere(0.05, [0xff6f91, 0xffd166, 0xffffff, 0xc77dff][i % 4], [Math.cos(a) * r, 0.4 * s + rnd() * 0.3 * s, Math.sin(a) * r], 1, 6);
+  }
+  return b.build();
+}
+
+export function streetLamp() {
+  const b = C();
+  b.cyl(0.1, 0.14, 0.4, 0x2b2e33, [0, 0.2, 0]);
+  b.cyl(0.05, 0.06, 5.2, 0x2b2e33, [0, 2.8, 0], [0, 0, 0], 8);
+  b.box(0.08, 0.08, 1.2, 0x2b2e33, [0, 5.35, -0.55]);
+  rb(b, 0.3, 0.1, 0.55, 0x2b2e33, 0, 5.3, -1.1, 0.03);
+  b.box(0.24, 0.02, 0.45, 0xfff1c4, [0, 5.24, -1.1]);
+  return b.build();
+}
+
+export function mailbox() {
+  const b = C();
+  b.box(0.08, 1.0, 0.08, 0x3a3a3a, [0, 0.5, 0]);
+  rb(b, 0.3, 0.26, 0.45, 0x2e5f8a, 0, 1.12, 0, 0.08);
+  b.box(0.03, 0.14, 0.03, 0xd62424, [0.16, 1.2, 0.1]);
+  return b.build();
+}
+
+export function gardenSet() {
+  const b = C();
+  b.cyl(0.55, 0.55, 0.04, PAL.white, [0, 0.72, 0], [0, 0, 0], 20);
+  b.cyl(0.03, 0.03, 0.72, PAL.black, [0, 0.36, 0]);
+  b.cyl(0.03, 0.03, 2.3, PAL.black, [0, 1.15, 0]);
+  b.add(new THREE.ConeGeometry(1.4, 0.45, 10), 0xe76f51, [0, 2.3, 0]);
+  for (let i = 0; i < 4; i++) {
+    const a = i * Math.PI / 2;
+    rb(b, 0.42, 0.04, 0.42, PAL.white, Math.sin(a) * 0.85, 0.45, Math.cos(a) * 0.85, 0.02);
+    rb(b, 0.42, 0.4, 0.04, PAL.white, Math.sin(a) * 1.05, 0.67, Math.cos(a) * 1.05, 0.02, [0, a, 0]);
+  }
+  return b.build();
+}
+
+export function lounger(color) {
+  const b = C();
+  rb(b, 0.65, 0.08, 1.4, PAL.white, 0, 0.32, 0.2, 0.03);
+  rb(b, 0.6, 0.08, 0.6, color, 0, 0.55, -0.6, 0.03, [0.6, 0, 0]);
+  rb(b, 0.6, 0.06, 1.3, color, 0, 0.38, 0.22, 0.03);
+  for (const x of [-0.28, 0.28]) for (const z of [-0.4, 0.8]) b.box(0.04, 0.3, 0.04, PAL.white, [x, 0.15, z]);
+  return b.build();
+}
+
+export function bbq() {
+  const b = C();
+  b.sphere(0.32, PAL.black, [0, 0.85, 0], [1, 0.6, 1], 14);
+  b.cyl(0.33, 0.33, 0.04, 0x333333, [0, 0.85, 0], [0, 0, 0], 16);
+  for (let i = 0; i < 3; i++) { const a = i / 3 * 6.28; b.box(0.03, 0.75, 0.03, 0x333333, [Math.sin(a) * 0.22, 0.38, Math.cos(a) * 0.22], [Math.cos(a) * 0.15, 0, -Math.sin(a) * 0.15]); }
+  b.box(0.1, 0.03, 0.03, PAL.steel, [0, 1.06, 0]);
+  return b.build();
+}
+
+export function garageShelf(w, rnd) {
+  const b = C();
+  for (const x of [-w / 2, w / 2]) for (const z of [-0.2, 0.2]) b.box(0.04, 1.9, 0.04, 0x7a7f86, [x, 0.95, z]);
+  for (let k = 0; k < 4; k++) {
+    const y = 0.15 + k * 0.55;
+    b.box(w, 0.03, 0.45, 0x8a8f96, [0, y, 0]);
+    if (k === 3) break;
+    let x = -w / 2 + 0.05;
+    while (x < w / 2 - 0.3) {
+      const bw = 0.25 + rnd() * 0.2, bh = 0.18 + rnd() * 0.25;
+      const c = [0xc9a26b, 0x8b5a2b, 0x2e6da4, 0xc0392b, 0x5d6d7e][Math.floor(rnd() * 5)];
+      rb(b, bw, bh, 0.36, c, x + bw / 2, y + 0.015 + bh / 2, 0, 0.01);
+      x += bw + 0.04;
+    }
+  }
+  return b.build();
+}
+
+// Lampe de plafond moderne (suspension)
+export function pendant(color = PAL.black) {
+  const b = C();
+  b.cyl(0.006, 0.006, 0.9, PAL.black, [0, -0.45, 0], [0, 0, 0], 4);
+  b.cyl(0.05, 0.25, 0.22, color, [0, -1.0, 0], [0, 0, 0], 20);
+  b.cyl(0.2, 0.2, 0.01, 0xfff3d1, [0, -1.11, 0], [0, 0, 0], 18);
+  return b.build();
+}

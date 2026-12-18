@@ -7,6 +7,19 @@ import { rayVsCharacter, PLAYER_HEIGHT } from './physics.js';
 import { playShot, sfx } from './audio.js';
 import { clamp, angleLerp, angleDiff, mulberry32 } from './util.js';
 import * as T from './textures.js';
+import { Sky } from 'three/addons/objects/Sky.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+// Niveaux de qualité graphique
+export const QUALITY = {
+  bas:   { pixel: 1,   shadow: 1024, post: false, ao: false, trees: 120, grass: 0 },
+  moyen: { pixel: 1.5, shadow: 2048, post: false, ao: false, trees: 260, grass: 1200 },
+  eleve: { pixel: 2,   shadow: 4096, post: true,  ao: true,  trees: 480, grass: 2600 },
+};
 
 const SNAP_RATE = 1 / 15, SEND_RATE = 1 / 20;
 const EYE = 1.55;
@@ -17,7 +30,8 @@ export class Game {
     this.renderer = renderer;
     this.hud = hud;
     this.input = input;
-    this.camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.05, 400);
+    this.camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.05, 1600);
+    this.q = QUALITY.moyen;
     this.running = false;
     this.fx = [];
   }
@@ -34,22 +48,44 @@ export class Game {
 
     // --- scène
     const scene = this.scene = new THREE.Scene();
-    scene.background = T.skyTexture();
-    scene.fog = new THREE.Fog(0xb8c8d8, 45, 140);
-    const hemi = new THREE.HemisphereLight(0xdfeaff, 0x5a4a3a, 1.25);
+    const q = this.q;
+    // ciel physique + éclairage d'environnement (reflets sur vitres, métal, eau)
+    const sunDir = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - 38), THREE.MathUtils.degToRad(35));
+    const sky = new Sky();
+    sky.scale.setScalar(1400);
+    const su = sky.material.uniforms;
+    su.turbidity.value = 4; su.rayleigh.value = 1.4; su.mieCoefficient.value = 0.004; su.mieDirectionalG.value = 0.8;
+    su.sunPosition.value.copy(sunDir);
+    if (!this.pmrem) this.pmrem = new THREE.PMREMGenerator(this.renderer);
+    const envScene = new THREE.Scene();
+    const sky2 = new Sky(); sky2.scale.setScalar(100);
+    Object.keys(su).forEach(k => { if (sky2.material.uniforms[k]) sky2.material.uniforms[k].value = su[k].value; });
+    envScene.add(sky2);
+    envScene.add(new THREE.Mesh(new THREE.PlaneGeometry(200, 200).rotateX(-Math.PI / 2).translate(0, -1, 0), new THREE.MeshBasicMaterial({ color: 0x6e705f })));
+    this.envRT?.dispose();
+    this.envRT = this.pmrem.fromScene(envScene, 0.02);
+    scene.environment = this.envRT.texture;
+    scene.environmentIntensity = 0.5;
+    scene.background = this.envRT.texture;
+    scene.backgroundIntensity = 0.32;
+    sky.material.dispose();
+    scene.fog = new THREE.FogExp2(0xc6d5e2, 0.0021);
+    const hemi = new THREE.HemisphereLight(0xd8e6ff, 0x6b5a45, 0.75);
     scene.add(hemi);
-    const sun = this.sun = new THREE.DirectionalLight(0xfff1d6, 2.4);
-    this.map = generateMap(opts.mapKey, opts.seed);
+    const sun = this.sun = new THREE.DirectionalLight(0xfff0d8, 2.3);
+    this.map = generateMap(opts.mapKey, opts.seed, q);
     const b = this.map.bounds;
-    const span = Math.max(b.maxX - b.minX, b.maxZ - b.minZ) / 2 + 2;
-    sun.position.set(span * 0.45, 40, span * 0.3);
+    const span = Math.max(b.maxX - b.minX, b.maxZ - b.minZ) / 2 + 6;
+    sun.position.copy(sunDir).multiplyScalar(80);
     sun.castShadow = true;
-    const sm = this.input.touch ? 1024 : 2048;
-    sun.shadow.mapSize.set(sm, sm);
-    Object.assign(sun.shadow.camera, { left: -span, right: span, top: span, bottom: -span, near: 1, far: 100 });
-    sun.shadow.bias = -0.0006;
-    sun.shadow.normalBias = 0.03;
+    sun.shadow.mapSize.set(q.shadow, q.shadow);
+    Object.assign(sun.shadow.camera, { left: -span, right: span, top: span, bottom: -span, near: 1, far: 200 });
+    sun.shadow.bias = -0.0004;
+    sun.shadow.normalBias = 0.035;
+    sun.shadow.radius = 3;
     scene.add(sun);
+    scene.add(sun.target);
+    this.setupPost();
     scene.add(this.map.group);
 
     // flash de bouche (une seule lumière réutilisée)
@@ -98,6 +134,34 @@ export class Game {
     this.hud.buildMinimap(this.map);
     this.running = true;
     this.input.enabled = true;
+  }
+
+  setupPost() {
+    this.composer?.dispose?.();
+    this.composer = null;
+    if (!this.q.post) return;
+    const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    const rt = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: 4 });
+    const c = new EffectComposer(this.renderer, rt);
+    c.addPass(new RenderPass(this.scene, this.camera));
+    if (this.q.ao) {
+      const ao = new GTAOPass(this.scene, this.camera, size.x, size.y);
+      ao.updateGtaoMaterial({ radius: 0.5, distanceExponent: 1, thickness: 1, scale: 1 });
+      ao.blendIntensity = 0.85;
+      c.addPass(ao);
+    }
+    c.addPass(new UnrealBloomPass(new THREE.Vector2(size.x / 2, size.y / 2), 0.22, 0.35, 3.0));
+    c.addPass(new OutputPass());
+    this.composer = c;
+  }
+
+  resize() {
+    if (this.composer) {
+      const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+      this.composer.setSize(innerWidth, innerHeight);
+      this.composer.setPixelRatio?.(this.renderer.getPixelRatio());
+      void size;
+    }
   }
 
   stop() {
@@ -615,7 +679,10 @@ export class Game {
     this.updateFx(dt);
     this.updateCamera(dt);
     this.hud.update(this, dt);
-    if (!this.skipRender) this.renderer.render(this.scene, this.camera);
+    if (!this.skipRender) {
+      if (this.composer) this.composer.render(dt);
+      else this.renderer.render(this.scene, this.camera);
+    }
   }
 
   updateLocal(me, dt) {

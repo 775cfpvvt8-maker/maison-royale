@@ -6,8 +6,8 @@ export class MeshBuilder {
     this.buckets = new Map(); // key -> {mat, tile, pos:[], nrm:[], uv:[], idx:[]}
   }
 
-  define(key, material, tile = 1) {
-    this.buckets.set(key, { mat: material, tile, pos: [], nrm: [], uv: [], idx: [] });
+  define(key, material, tile = 1, opts = {}) {
+    this.buckets.set(key, { mat: material, tile, pos: [], nrm: [], uv: [], idx: [], shadow: opts.shadow !== false, group: opts.group });
   }
 
   // mats : clé unique ou tableau [+x, -x, +y, -y, +z, -z]
@@ -44,7 +44,7 @@ export class MeshBuilder {
     });
   }
 
-  build(parent) {
+  build(parent, groups = {}) {
     for (const [, b] of this.buckets) {
       if (!b.pos.length) continue;
       const g = new THREE.BufferGeometry();
@@ -54,9 +54,9 @@ export class MeshBuilder {
       g.setIndex(b.idx);
       g.computeBoundingSphere();
       const mesh = new THREE.Mesh(g, b.mat);
-      mesh.castShadow = !b.mat.transparent;
+      mesh.castShadow = b.shadow && !b.mat.transparent;
       mesh.receiveShadow = true;
-      parent.add(mesh);
+      (b.group && groups[b.group] ? groups[b.group] : parent).add(mesh);
     }
   }
 }

@@ -1,142 +1,152 @@
-// Génération procédurale d'une maison (petite / moyenne / grande) à partir d'une graine partagée.
+// Génération procédurale d'une maison moderne fermée (toit, plafonds, fenêtres, portes, meubles détaillés)
+// au milieu d'un paysage (route, maisons voisines, forêt, collines, montagnes). Même graine = même carte pour tous.
 import * as THREE from 'three';
 import { mulberry32 } from './util.js';
 import { MeshBuilder } from './builder.js';
+import { ColorBuilder, gableRoof, gableEnds, roundedBox } from './geo.js';
 import { Physics, STEP } from './physics.js';
 import * as T from './textures.js';
+import * as P from './props.js';
 import { randomWeaponKey } from './weapons.js';
 
 export const MAPS = {
-  petite:  { cols: 3, rows: 2, size: [6.5, 8], yard: 7,  items: [2, 3], label: 'Petite maison' },
-  moyenne: { cols: 4, rows: 3, size: [6.5, 8.5], yard: 9, items: [2, 3], label: 'Maison moyenne' },
-  grande:  { cols: 6, rows: 4, size: [7, 9], yard: 11, items: [2, 4], label: 'Grande maison' },
+  petite:  { cols: 3, rows: 2, size: [6.5, 8], yard: 8,  items: [2, 3], label: 'Petite maison' },
+  moyenne: { cols: 4, rows: 3, size: [6.5, 8.5], yard: 10, items: [2, 3], label: 'Maison moyenne' },
+  grande:  { cols: 6, rows: 4, size: [7, 9], yard: 12, items: [2, 4], label: 'Grande maison' },
 };
 
-const WALL_H = 3.1, WALL_T = 0.24, DOOR_W = 1.5, DOOR_H = 2.3;
+export const WALL_H = 3.1;
+const WALL_T = 0.24, DOOR_W = 1.5, DOOR_H = 2.3;
 const ROOM_TYPES = ['salon', 'cuisine', 'chambre', 'bain', 'bureau', 'jeux', 'garage'];
-const PAPERS = [['#d9cbb0', '#cfbf9f'], ['#b9cfd8', '#a8c0cc'], ['#e3c7c7', '#d8b5b5'], ['#cfd9b9', '#c0cca7'], ['#e8e0cf', '#ddd2bd'], ['#c9c0dd', '#b9aed2']];
+const PAINTS = ['#e9e4da', '#dfe6e8', '#e8ddd6', '#dde3d6', '#f0ece4', '#d9dde6'];
 
-export function generateMap(mapKey, seed) {
+// q : niveau de détail {trees, grass, flowers}
+export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
   const cfg = MAPS[mapKey] || MAPS.moyenne;
   const r = mulberry32(seed);
   const phys = new Physics();
   const group = new THREE.Group();
+  const roofGroup = new THREE.Group();   // masqué quand on est à l'intérieur
+  group.add(roofGroup);
   const B = new MeshBuilder();
-  const extraMeshes = [];
+  const D = new ColorBuilder();          // mobilier et détails (couleurs par sommet)
+  const DR = new ColorBuilder();         // détails du toit (masqués avec le toit)
+  const glow = new ColorBuilder();       // lampes (émissives, sans ombre)
 
   // ---------- matériaux
   const std = (o) => new THREE.MeshStandardMaterial(o);
-  B.define('grass', std({ map: T.grass(), roughness: 1 }), 4);
-  B.define('path', std({ map: T.concrete(), roughness: 0.95 }), 2);
-  B.define('brick', std({ map: T.brick(), roughness: 0.9 }), 2.4);
-  B.define('wood', std({ map: T.woodFloor(), roughness: 0.6 }), 3);
-  B.define('tile', std({ map: T.tileFloor(), roughness: 0.35 }), 1.6);
-  B.define('carpetR', std({ map: T.carpet('#7d2f3a'), roughness: 1 }), 2);
-  B.define('carpetB', std({ map: T.carpet('#2f4d7d'), roughness: 1 }), 2);
-  B.define('concrete', std({ map: T.concrete(), roughness: 0.9 }), 2);
-  B.define('trim', std({ color: 0xf2efe8, roughness: 0.5 }), 1);
-  B.define('wallTop', std({ color: 0x8c8478, roughness: 0.9 }), 1);
-  PAPERS.forEach((p, i) => B.define('paper' + i, std({ map: T.wallpaper(p[0], p[1]), roughness: 0.85 }), 2.2));
-  B.define('woodDark', std({ color: 0x5b3a22, roughness: 0.6 }), 1);
-  B.define('woodLight', std({ color: 0xb98a5a, roughness: 0.55 }), 1);
-  B.define('white', std({ color: 0xf4f4f4, roughness: 0.35 }), 1);
-  B.define('steel', std({ color: 0xb8bcc2, roughness: 0.25, metalness: 0.8 }), 1);
-  B.define('black', std({ color: 0x15161a, roughness: 0.3, metalness: 0.2 }), 1);
-  B.define('screen', std({ color: 0x1b2a44, roughness: 0.1, metalness: 0.4, emissive: 0x0b1a33 }), 1);
-  B.define('sofaR', std({ map: T.fabric('#8e3b3b'), roughness: 0.95 }), 1);
-  B.define('sofaG', std({ map: T.fabric('#3f6b4a'), roughness: 0.95 }), 1);
-  B.define('sofaB', std({ map: T.fabric('#3b4f8e'), roughness: 0.95 }), 1);
-  B.define('bedW', std({ map: T.fabric('#eae6dc'), roughness: 0.95 }), 1);
-  B.define('bedC', std({ map: T.fabric('#c9824a'), roughness: 0.95 }), 1);
-  B.define('crate', std({ color: 0xa47a48, roughness: 0.8 }), 1);
-  B.define('crateDark', std({ color: 0x6e4f2c, roughness: 0.8 }), 1);
-  B.define('red', std({ color: 0xb8322c, roughness: 0.4 }), 1);
-  B.define('green', std({ color: 0x2f7d45, roughness: 0.6 }), 1);
-  B.define('yellow', std({ color: 0xd9a92b, roughness: 0.6 }), 1);
-  B.define('blue', std({ color: 0x2b5fa8, roughness: 0.6 }), 1);
-  B.define('hedge', std({ color: 0x2e6b2a, roughness: 1 }), 1);
-  B.define('fence', std({ color: 0xe9e4d6, roughness: 0.7 }), 1);
-  B.define('glass', new THREE.MeshStandardMaterial({ color: 0x9fd3ff, transparent: true, opacity: 0.22, roughness: 0.05, metalness: 0.1, depthWrite: false }), 1);
-  B.define('carBody', std({ color: 0xc0392b, roughness: 0.25, metalness: 0.6 }), 1);
-  B.define('tire', std({ color: 0x111111, roughness: 0.9 }), 1);
+  B.define('grass', std({ ...T.grass(), roughness: 1 }), 5);
+  B.define('path', std({ ...T.paving(), roughness: 0.9 }), 1.6);
+  B.define('asphalt', std({ ...T.asphalt(), roughness: 0.92 }), 6);
+  B.define('sidewalk', std({ ...T.concrete('#a3a29e'), roughness: 0.9 }), 2);
+  B.define('render', std({ ...T.plaster('#efede8'), roughness: 0.92 }), 3);
+  B.define('renderGrey', std({ ...T.plaster('#6d7177'), roughness: 0.9 }), 3);
+  B.define('cladding', std({ ...T.woodPanel('#8a5a34'), roughness: 0.7 }), 2);
+  B.define('brick', std({ ...T.brick(), roughness: 0.9 }), 2.4);
+  B.define('stone', std({ ...T.stone(), roughness: 0.95 }), 1.5);
+  B.define('wood0', std({ ...T.woodFloor(0), roughness: 0.55 }), 3);
+  B.define('wood1', std({ ...T.woodFloor(1), roughness: 0.5 }), 3);
+  B.define('wood2', std({ ...T.woodFloor(2), roughness: 0.55 }), 3);
+  B.define('tile', std({ ...T.tileFloor(false), roughness: 0.25 }), 1.4);
+  B.define('tileDark', std({ ...T.tileFloor(true), roughness: 0.3 }), 1.4);
+  B.define('carpetR', std({ ...T.carpet('#7d2f3a'), roughness: 1 }), 2);
+  B.define('carpetB', std({ ...T.carpet('#2f4d7d'), roughness: 1 }), 2);
+  B.define('concrete', std({ ...T.concrete(), roughness: 0.9 }), 2);
+  B.define('trim', std({ color: 0xf5f3ee, roughness: 0.45 }), 1);
+  B.define('frame', std({ color: 0x2b2e33, roughness: 0.4, metalness: 0.3 }), 1);
+  B.define('wallTop', std({ color: 0x9a948a, roughness: 0.9 }), 1);
+  B.define('ceiling', std({ color: 0xf7f6f2, roughness: 0.95, emissive: 0xece8e0, emissiveIntensity: 0.8 }), 1, { shadow: false });
+  PAINTS.forEach((c, i) => B.define('paint' + i, std({ ...T.plaster(c), roughness: 0.9 }), 2.5));
+  B.define('accent0', std({ ...T.woodPanel('#7b5434'), roughness: 0.6 }), 1.6);
+  B.define('accent1', std({ ...T.plaster('#3d5a6c'), roughness: 0.9 }), 2.5);
+  B.define('accent2', std({ ...T.plaster('#6b7a4f'), roughness: 0.9 }), 2.5);
+  B.define('glass', new THREE.MeshStandardMaterial({ color: 0xa8d4f0, transparent: true, opacity: 0.18, roughness: 0.02, metalness: 0.9, depthWrite: false, envMapIntensity: 1.5 }), 1);
+  B.define('doorWood', std({ ...T.woodPanel('#6b4527'), roughness: 0.6 }), 1.2);
+  B.define('hedge', std({ ...T.leaves('#2f6b2a'), roughness: 1 }), 1.2);
+  B.define('fence', std({ ...T.woodPanel('#9c7650'), roughness: 0.8 }), 1.5);
+  B.define('dirt', std({ ...T.dirt(), roughness: 1 }), 1.5);
+  B.define('rugA', std({ ...T.rug('#c9b79c', '#7d2f3a'), roughness: 1 }), 1, { shadow: false });
+  B.define('rugB', std({ ...T.rug('#2f3e56', '#d9a441'), roughness: 1 }), 1, { shadow: false });
+  B.define('water', new THREE.MeshStandardMaterial({ color: 0x2aa6c9, roughness: 0.05, metalness: 0.2, transparent: true, opacity: 0.85, envMapIntensity: 1.6 }), 3);
+  B.define('roof', std({ ...T.roofTiles('#3f444c'), roughness: 0.8, side: THREE.DoubleSide }), 1, { group: 'roof' });
+  B.define('roofRed', std({ ...T.roofTiles('#8c3b2a'), roughness: 0.8 }), 1);
+  B.define('roofGrey', std({ ...T.roofTiles('#4b5058'), roughness: 0.8 }), 1);
+  B.define('gable', std({ ...T.plaster('#efede8'), roughness: 0.92, side: THREE.DoubleSide }), 3, { group: 'roof' });
+  B.define('chimney', std({ ...T.brick(), roughness: 0.9 }), 2.4, { group: 'roof' });
+  for (const k of ['siding0', 'siding1', 'siding2']) B.define(k, std({ ...T.siding(['#d8d2c4', '#a9b8c2', '#c9a98e'][+k.slice(-1)]), roughness: 0.85 }), 2);
+  B.define('paintings0', std({ ...T.painting(0), roughness: 0.6 }), 1, { shadow: false });
+  B.define('paintings1', std({ ...T.painting(1), roughness: 0.6 }), 1, { shadow: false });
+  B.define('paintings2', std({ ...T.painting(2), roughness: 0.6 }), 1, { shadow: false });
 
   // ---------- dimensions des pièces
   const colW = [], rowD = [];
   for (let i = 0; i < cfg.cols; i++) colW.push(Math.round(r.range(cfg.size[0], cfg.size[1]) * 2) / 2);
   for (let j = 0; j < cfg.rows; j++) rowD.push(Math.round(r.range(cfg.size[0], cfg.size[1]) * 2) / 2);
-  const W = colW.reduce((a, b) => a + b, 0), D = rowD.reduce((a, b) => a + b, 0);
-  const X0 = -W / 2, Z0 = -D / 2;
+  const W = colW.reduce((a, b) => a + b, 0), Dp = rowD.reduce((a, b) => a + b, 0);
+  const X0 = -W / 2, Z0 = -Dp / 2;
   const colX = [X0]; colW.forEach(w => colX.push(colX[colX.length - 1] + w));
   const rowZ = [Z0]; rowD.forEach(d => rowZ.push(rowZ[rowZ.length - 1] + d));
 
   const rooms = [];
   for (let j = 0; j < cfg.rows; j++) for (let i = 0; i < cfg.cols; i++) {
+    const accent = r() < 0.45;
     rooms.push({
       i, j, x0: colX[i], x1: colX[i + 1], z0: rowZ[j], z1: rowZ[j + 1],
       type: ROOM_TYPES[Math.floor(r() * ROOM_TYPES.length)],
-      paper: 'paper' + Math.floor(r() * PAPERS.length),
-      rects: [], // zones occupées (meubles + passages de portes)
+      paper: 'paint' + Math.floor(r() * PAINTS.length),
+      accentSide: accent ? r.int(0, 3) : -1, accentMat: 'accent' + r.int(0, 2),
+      rects: [],
     });
   }
-  // une cuisine et un salon garantis
   rooms[0].type = 'salon';
   if (rooms.length > 2) rooms[rooms.length - 1].type = 'cuisine';
+  if (rooms.length > 4) rooms[1].type = 'chambre';
   const roomAt = (i, j) => rooms[j * cfg.cols + i];
+  // matériau de la face d'un mur vue depuis une pièce (side : 0 = mur -z, 1 = +z, 2 = -x, 3 = +x)
+  const wallMat = (room, side) => (room.accentSide === side ? room.accentMat : room.paper);
 
   const Y = cfg.yard;
-  const bounds = { minX: X0 - Y, maxX: X0 + W + Y, minZ: Z0 - D * 0 - Y, maxZ: Z0 + D + Y };
+  const bounds = { minX: X0 - Y, maxX: X0 + W + Y, minZ: Z0 - Y, maxZ: Z0 + Dp + Y };
+  const overlaps = (a, b) => a.x0 < b.x1 && a.x1 > b.x0 && a.z0 < b.z1 && a.z1 > b.z0;
 
-  // ---------- sol extérieur, allée, sols des pièces
-  B.box(bounds.minX - 30, -0.5, bounds.minZ - 30, bounds.maxX + 30, 0, bounds.maxZ + 30, [null, null, 'grass', null, null, null]);
-  B.box(X0 - 1.2, 0, Z0 - 1.2, X0 + W + 1.2, 0.02, Z0 + D + 1.2, [null, null, 'path', null, null, null]);
+  // ---------- sols
+  const FAR = 400;
+  B.box(-FAR, -0.5, -FAR, FAR, 0, FAR, [null, null, 'grass', null, null, null]);
+  B.box(X0 - 1.4, 0, Z0 - 1.4, X0 + W + 1.4, 0.025, Z0 + Dp + 1.4, [null, null, 'path', null, null, null]);
+  const floorOf = { salon: 'wood0', cuisine: 'tileDark', chambre: r() < 0.5 ? 'wood2' : 'carpetB', bain: 'tile', bureau: 'wood1', jeux: 'carpetR', garage: 'concrete' };
+  for (const room of rooms) B.box(room.x0, 0.025, room.z0, room.x1, 0.04, room.z1, [null, null, floorOf[room.type], null, null, null]);
+  // plafonds (une seule face, visible d'en dessous)
   for (const room of rooms) {
-    const fl = { salon: 'wood', cuisine: 'tile', chambre: r() < 0.5 ? 'carpetR' : 'carpetB', bain: 'tile', bureau: 'wood', jeux: 'carpetB', garage: 'concrete' }[room.type];
-    B.box(room.x0, 0.02, room.z0, room.x1, 0.04, room.z1, [null, null, fl, null, null, null]);
+    B.box(room.x0, WALL_H, room.z0, room.x1, WALL_H + 0.01, room.z1, [null, null, null, 'ceiling', null, null]);
+    phys.add(room.x0, WALL_H, room.z0, room.x1, WALL_H + 0.2, room.z1, { solid: false });
+    // corniche
+    const t = WALL_T / 2;
+    B.box(room.x0 + t, WALL_H - 0.08, room.z0 + t, room.x1 - t, WALL_H, room.z0 + t + 0.05, 'trim');
+    B.box(room.x0 + t, WALL_H - 0.08, room.z1 - t - 0.05, room.x1 - t, WALL_H, room.z1 - t, 'trim');
+    B.box(room.x0 + t, WALL_H - 0.08, room.z0 + t, room.x0 + t + 0.05, WALL_H, room.z1 - t, 'trim');
+    B.box(room.x1 - t - 0.05, WALL_H - 0.08, room.z0 + t, room.x1 - t, WALL_H, room.z1 - t, 'trim');
+    // spots encastrés / plafonnier
+    const cx = (room.x0 + room.x1) / 2, cz = (room.z0 + room.z1) / 2;
+    if (room.type === 'cuisine' || room.type === 'bureau' || room.type === 'garage' || room.type === 'bain') {
+      for (const ox of [-1.4, 1.4]) for (const oz of [-1.4, 1.4]) glow.cyl(0.09, 0.09, 0.02, 0xfff4d6, [cx + ox, WALL_H - 0.01, cz + oz], [0, 0, 0], 12);
+    } else {
+      glow.cyl(0.32, 0.32, 0.03, 0xfff4d6, [cx, WALL_H - 0.02, cz], [0, 0, 0], 24);
+      D.cyl(0.36, 0.36, 0.02, 0xdedede, [cx, WALL_H - 0.005, cz], [0, 0, 0], 24);
+    }
   }
 
   // ---------- murs
-  const doorZones = [];
-  // mur le long de X (z constant) de xa à xb, ouvertures [{at, w, kind}]
-  function wallX(z, xa, xb, openings, matNeg, matPos) {
-    const segs = cut(xa, xb, openings);
-    for (const s of segs) {
-      const mats = [matPos, matPos, 'wallTop', null, matPos, matNeg];
-      if (s.kind === 'solid') addWallBox(s.a, 0, z - WALL_T / 2, s.b, WALL_H, z + WALL_T / 2, mats);
-      else if (s.kind === 'door') {
-        addWallBox(s.a, DOOR_H, z - WALL_T / 2, s.b, WALL_H, z + WALL_T / 2, mats);
-        doorFrame(s.a, s.b, z, 'x');
-        doorZones.push({ x0: s.a - 0.2, x1: s.b + 0.2, z0: z - 1.3, z1: z + 1.3 });
-      } else if (s.kind === 'window') {
-        addWallBox(s.a, 0, z - WALL_T / 2, s.b, 1.0, z + WALL_T / 2, mats);
-        addWallBox(s.a, 2.2, z - WALL_T / 2, s.b, WALL_H, z + WALL_T / 2, mats);
-        B.box(s.a, 1.0, z - 0.02, s.b, 2.2, z + 0.02, 'glass');
-        B.box(s.a - 0.06, 0.95, z - WALL_T / 2 - 0.06, s.b + 0.06, 1.02, z + WALL_T / 2 + 0.06, 'trim');
-      }
-    }
-  }
-  function wallZ(x, za, zb, openings, matNeg, matPos) {
-    const segs = cut(za, zb, openings);
-    for (const s of segs) {
-      const mats = [matPos, matNeg, 'wallTop', null, matPos, matPos];
-      if (s.kind === 'solid') addWallBox(x - WALL_T / 2, 0, s.a, x + WALL_T / 2, WALL_H, s.b, mats);
-      else if (s.kind === 'door') {
-        addWallBox(x - WALL_T / 2, DOOR_H, s.a, x + WALL_T / 2, WALL_H, s.b, mats);
-        doorFrame(s.a, s.b, x, 'z');
-        doorZones.push({ x0: x - 1.3, x1: x + 1.3, z0: s.a - 0.2, z1: s.b + 0.2 });
-      } else if (s.kind === 'window') {
-        addWallBox(x - WALL_T / 2, 0, s.a, x + WALL_T / 2, 1.0, s.b, mats);
-        addWallBox(x - WALL_T / 2, 2.2, s.a, x + WALL_T / 2, WALL_H, s.b, mats);
-        B.box(x - 0.02, 1.0, s.a, x + 0.02, 2.2, s.b, 'glass');
-        B.box(x - WALL_T / 2 - 0.06, 0.95, s.a - 0.06, x + WALL_T / 2 + 0.06, 1.02, s.b + 0.06, 'trim');
-      }
-    }
+  const doorZones = [], windowZones = [], extDoors = [];
+  function addWallBox(x0, y0, z0, x1, y1, z1, mats) {
+    B.box(x0, y0, z0, x1, y1, z1, mats);
+    phys.add(x0, y0, z0, x1, y1, z1);
   }
   function cut(a, b, openings) {
     const segs = []; let cur = a;
     openings.sort((p, q) => p.at - q.at);
     for (const o of openings) {
-      const s = Math.max(a + 0.3, o.at - o.w / 2), e = Math.min(b - 0.3, o.at + o.w / 2);
-      if (e <= s || s < cur) continue;
+      const s = Math.max(a + 0.35, o.at - o.w / 2), e = Math.min(b - 0.35, o.at + o.w / 2);
+      if (e <= s || s < cur + 0.05) continue;
       if (s > cur) segs.push({ a: cur, b: s, kind: 'solid' });
       segs.push({ a: s, b: e, kind: o.kind });
       cur = e;
@@ -144,77 +154,215 @@ export function generateMap(mapKey, seed) {
     if (cur < b) segs.push({ a: cur, b, kind: 'solid' });
     return segs;
   }
-  function addWallBox(x0, y0, z0, x1, y1, z1, mats) {
-    B.box(x0, y0, z0, x1, y1, z1, mats);
-    phys.add(x0, y0, z0, x1, y1, z1);
-  }
-  function doorFrame(a, b, c, axis) {
-    const t = WALL_T / 2 + 0.04;
-    if (axis === 'x') {
-      B.box(a - 0.08, 0, c - t, a, DOOR_H + 0.08, c + t, 'trim');
-      B.box(b, 0, c - t, b + 0.08, DOOR_H + 0.08, c + t, 'trim');
-      B.box(a - 0.08, DOOR_H, c - t, b + 0.08, DOOR_H + 0.1, c + t, 'trim');
-    } else {
-      B.box(c - t, 0, a - 0.08, c + t, DOOR_H + 0.08, a, 'trim');
-      B.box(c - t, 0, b, c + t, DOOR_H + 0.08, b + 0.08, 'trim');
-      B.box(c - t, DOOR_H, a - 0.08, c + t, DOOR_H + 0.1, b + 0.08, 'trim');
+  // mur parallèle à X (z constant). negMat / posMat : matériaux des faces -z / +z. extSide : -1/+1 si mur extérieur
+  function wallX(z, xa, xb, openings, negMat, posMat, extSide = 0, leafSide = -1) {
+    const z0 = z - WALL_T / 2, z1 = z + WALL_T / 2;
+    for (const s of cut(xa, xb, openings)) {
+      const mats = [posMat, posMat, 'wallTop', null, posMat, negMat];
+      if (s.kind === 'solid') addWallBox(s.a, 0, z0, s.b, WALL_H, z1, mats);
+      else if (s.kind === 'door') {
+        addWallBox(s.a, DOOR_H, z0, s.b, WALL_H, z1, mats);
+        frameOpening(s.a, s.b, z, 'x', 0, DOOR_H, extSide);
+        doorZones.push({ x0: s.a - 0.25, x1: s.b + 0.25, z0: z - 1.4, z1: z + 1.4 });
+        if (extSide) extDoors.push({ x: (s.a + s.b) / 2, z, axis: 'x', out: extSide, w: s.b - s.a });
+        else if (r() < 0.8) doorLeaf(s.a, s.b, z, 'x', leafSide);
+      } else if (s.kind === 'window') {
+        addWallBox(s.a, 0, z0, s.b, 0.95, z1, mats);
+        addWallBox(s.a, 2.25, z0, s.b, WALL_H, z1, mats);
+        B.box(s.a, 0.95, z - 0.012, s.b, 2.25, z + 0.012, 'glass');
+        frameOpening(s.a, s.b, z, 'x', 0.95, 2.25, extSide, true);
+        windowZones.push({ x0: s.a - 0.3, x1: s.b + 0.3, z0: z - 0.6, z1: z + 0.6 });
+      }
+      if (extSide && s.kind !== 'door') { // soubassement en pierre côté extérieur
+        const zz = extSide < 0 ? z0 : z1;
+        B.box(s.a, 0, Math.min(zz, zz + extSide * 0.05), s.b, 0.5, Math.max(zz, zz + extSide * 0.05), 'stone');
+      }
     }
   }
+  function wallZ(x, za, zb, openings, negMat, posMat, extSide = 0, leafSide = -1) {
+    const x0 = x - WALL_T / 2, x1 = x + WALL_T / 2;
+    for (const s of cut(za, zb, openings)) {
+      const mats = [posMat, negMat, 'wallTop', null, posMat, posMat];
+      if (s.kind === 'solid') addWallBox(x0, 0, s.a, x1, WALL_H, s.b, mats);
+      else if (s.kind === 'door') {
+        addWallBox(x0, DOOR_H, s.a, x1, WALL_H, s.b, mats);
+        frameOpening(s.a, s.b, x, 'z', 0, DOOR_H, extSide);
+        doorZones.push({ x0: x - 1.4, x1: x + 1.4, z0: s.a - 0.25, z1: s.b + 0.25 });
+        if (extSide) extDoors.push({ x, z: (s.a + s.b) / 2, axis: 'z', out: extSide, w: s.b - s.a });
+        else if (r() < 0.8) doorLeaf(s.a, s.b, x, 'z', leafSide);
+      } else if (s.kind === 'window') {
+        addWallBox(x0, 0, s.a, x1, 0.95, s.b, mats);
+        addWallBox(x0, 2.25, s.a, x1, WALL_H, s.b, mats);
+        B.box(x - 0.012, 0.95, s.a, x + 0.012, 2.25, s.b, 'glass');
+        frameOpening(s.a, s.b, x, 'z', 0.95, 2.25, extSide, true);
+        windowZones.push({ x0: x - 0.6, x1: x + 0.6, z0: s.a - 0.3, z1: s.b + 0.3 });
+      }
+      if (extSide && s.kind !== 'door') {
+        const xx = extSide < 0 ? x0 : x1;
+        B.box(Math.min(xx, xx + extSide * 0.05), 0, s.a, Math.max(xx, xx + extSide * 0.05), 0.5, s.b, 'stone');
+      }
+    }
+  }
+  // cadre (huisserie / menuiserie) d'une ouverture ; isWin : fenêtre avec croisillon, appui, rideaux
+  function frameOpening(a, b, c, axis, y0, y1, extSide, isWin) {
+    const t = WALL_T / 2 + 0.035, fw = 0.07;
+    const mat = isWin ? 'frame' : 'trim';
+    const bx = (p0, p1, q0, q1, ya, yb, m) => axis === 'x' ? B.box(p0, ya, q0, p1, yb, q1, m) : B.box(q0, ya, p0, q1, yb, p1, m);
+    bx(a - fw, a, c - t, c + t, y0, y1 + fw, mat);
+    bx(b, b + fw, c - t, c + t, y0, y1 + fw, mat);
+    bx(a - fw, b + fw, c - t, c + t, y1, y1 + fw, mat);
+    if (isWin) {
+      bx(a - fw, b + fw, c - t, c + t, y0 - 0.04, y0, 'frame');
+      const m = (a + b) / 2;
+      bx(m - 0.025, m + 0.025, c - 0.04, c + 0.04, y0, y1, 'frame');                    // meneau
+      bx(a, b, c - 0.04, c + 0.04, y0 + (y1 - y0) * 0.62, y0 + (y1 - y0) * 0.62 + 0.04, 'frame'); // traverse
+      if (extSide) { // appui extérieur
+        const o = extSide;
+        bx(a - 0.12, b + 0.12, o < 0 ? c - t - 0.12 : c + t - 0.02, o < 0 ? c - t + 0.02 : c + t + 0.12, y0 - 0.07, y0 - 0.02, 'trim');
+        // rideaux côté intérieur
+        const inSide = -o;
+        const q0 = inSide < 0 ? c - t - 0.09 : c + t + 0.03, q1 = q0 + 0.06;
+        const col = [0xd8cbb3, 0x7c8b99, 0xa65f4b, 0xe7e3da][Math.floor(r() * 4)];
+        for (const [p0, p1] of [[a - 0.35, a + 0.05], [b - 0.05, b + 0.35]]) {
+          for (let k = 0; k < 4; k++) {
+            const pw = (p1 - p0) / 4;
+            const geo = new THREE.BoxGeometry(axis === 'x' ? pw * 1.05 : 0.06, 2.45, axis === 'x' ? 0.06 : pw * 1.05);
+            const pp = p0 + pw * (k + 0.5), qq = (q0 + q1) / 2 + (k % 2 ? 0.025 : -0.025) * inSide;
+            D.add(geo, k % 2 ? col : new THREE.Color(col).multiplyScalar(0.88).getHex(), axis === 'x' ? [pp, 1.45, qq] : [qq, 1.45, pp]);
+          }
+        }
+        D.add(new THREE.CylinderGeometry(0.015, 0.015, b - a + 0.9, 6), 0x2b2b2b, axis === 'x' ? [(a + b) / 2, 2.72, (q0 + q1) / 2] : [(q0 + q1) / 2, 2.72, (a + b) / 2], axis === 'x' ? [0, 0, Math.PI / 2] : [Math.PI / 2, 0, 0]);
+      }
+    }
+  }
+  // battant de porte ouvert à 90°, charnière en "a", du côté side (-1 / +1)
+  function doorLeaf(a, b, c, axis, side) {
+    const L = b - a - 0.04, th = 0.045;
+    const q0 = side < 0 ? c - WALL_T / 2 - L : c + WALL_T / 2, q1 = side < 0 ? c - WALL_T / 2 : c + WALL_T / 2 + L;
+    if (axis === 'x') { B.box(a + 0.01, 0.01, q0, a + 0.01 + th, DOOR_H - 0.03, q1, 'doorWood'); phys.add(a, 0, q0, a + 0.06, DOOR_H, q1); D.sphere(0.03, 0xc8a24a, [a + 0.08, 1.05, side < 0 ? q0 + 0.08 : q1 - 0.08], 1, 8); }
+    else { B.box(q0, 0.01, a + 0.01, q1, DOOR_H - 0.03, a + 0.01 + th, 'doorWood'); phys.add(q0, 0, a, q1, DOOR_H, a + 0.06); D.sphere(0.03, 0xc8a24a, [side < 0 ? q0 + 0.08 : q1 - 0.08, 1.05, a + 0.08], 1, 8); }
+  }
 
-  // murs intérieurs (avec porte ou grande ouverture)
+  // murs intérieurs
   for (let j = 0; j < cfg.rows; j++) for (let i = 0; i < cfg.cols - 1; i++) {
     const x = colX[i + 1], za = rowZ[j], zb = rowZ[j + 1];
     const a = roomAt(i, j), b = roomAt(i + 1, j);
-    if (r() < 0.12) { doorZones.push({ x0: x - 1.3, x1: x + 1.3, z0: za, z1: zb }); continue; } // pièce ouverte
-    const ops = [{ at: r.range(za + 1.4, zb - 1.4), w: DOOR_W, kind: 'door' }];
-    if (r() < 0.25) ops.push({ at: ops[0].at < (za + zb) / 2 ? zb - 1.2 : za + 1.2, w: 1.1, kind: 'door' });
-    wallZ(x, za, zb, ops, a.paper, b.paper);
+    if (r() < 0.12 && a.type !== 'bain' && b.type !== 'bain') { doorZones.push({ x0: x - 1.4, x1: x + 1.4, z0: za, z1: zb }); continue; }
+    const ops = [{ at: r.range(za + 1.5, zb - 1.5), w: DOOR_W, kind: 'door' }];
+    if (r() < 0.2) ops.push({ at: ops[0].at < (za + zb) / 2 ? zb - 1.3 : za + 1.3, w: 1.1, kind: 'door' });
+    wallZ(x, za, zb, ops, wallMat(a, 3), wallMat(b, 2), 0, r() < 0.5 ? -1 : 1);
   }
   for (let j = 0; j < cfg.rows - 1; j++) for (let i = 0; i < cfg.cols; i++) {
     const z = rowZ[j + 1], xa = colX[i], xb = colX[i + 1];
     const a = roomAt(i, j), b = roomAt(i, j + 1);
-    if (r() < 0.12) { doorZones.push({ x0: xa, x1: xb, z0: z - 1.3, z1: z + 1.3 }); continue; }
-    wallX(z, xa, xb, [{ at: r.range(xa + 1.4, xb - 1.4), w: DOOR_W, kind: 'door' }], a.paper, b.paper);
+    if (r() < 0.12 && a.type !== 'bain' && b.type !== 'bain') { doorZones.push({ x0: xa, x1: xb, z0: z - 1.4, z1: z + 1.4 }); continue; }
+    wallX(z, xa, xb, [{ at: r.range(xa + 1.5, xb - 1.5), w: DOOR_W, kind: 'door' }], wallMat(a, 1), wallMat(b, 0), 0, r() < 0.5 ? -1 : 1);
   }
-  // murs extérieurs : portes d'entrée + fenêtres
-  const extOpen = (len, start, isDoorSide) => {
-    const ops = [];
-    const n = Math.max(1, Math.round(len / 5));
+  // murs extérieurs : enduit blanc + bardage bois sur certaines travées
+  const extMat = () => (r() < 0.3 ? 'cladding' : 'render');
+  const extOpen = (len, start, doorWanted) => {
+    const ops = [], n = Math.max(1, Math.round(len / 4.2));
     for (let k = 0; k < n; k++) {
-      const at = start + (k + 0.5) * len / n + r.range(-0.6, 0.6);
-      const door = isDoorSide(k, n);
-      ops.push({ at, w: door ? DOOR_W : 1.6, kind: door ? 'door' : 'window' });
+      const at = start + (k + 0.5) * len / n + r.range(-0.4, 0.4);
+      const door = doorWanted(k, n);
+      ops.push({ at, w: door ? DOOR_W : r.range(1.4, 2.0), kind: door ? 'door' : 'window' });
     }
     return ops;
   };
   for (let i = 0; i < cfg.cols; i++) {
     const xa = colX[i], xb = colX[i + 1], len = xb - xa;
-    wallX(Z0, xa, xb, extOpen(len, xa, (k, n) => k === 0 && (i === 1 || r() < 0.35)), 'brick', roomAt(i, 0).paper);
-    wallX(Z0 + D, xa, xb, extOpen(len, xa, (k, n) => k === n - 1 && (i === cfg.cols - 2 || r() < 0.3)), roomAt(i, cfg.rows - 1).paper, 'brick');
+    wallX(Z0, xa, xb, extOpen(len, xa, (k) => k === 0 && (i === 1 || r() < 0.3)), extMat(), wallMat(roomAt(i, 0), 0), -1);
+    wallX(Z0 + Dp, xa, xb, extOpen(len, xa, (k, n) => k === n - 1 && (i === cfg.cols - 2 || r() < 0.25)), wallMat(roomAt(i, cfg.rows - 1), 1), extMat(), 1);
   }
   for (let j = 0; j < cfg.rows; j++) {
     const za = rowZ[j], zb = rowZ[j + 1], len = zb - za;
-    wallZ(X0, za, zb, extOpen(len, za, () => r() < 0.3), 'brick', roomAt(0, j).paper);
-    wallZ(X0 + W, za, zb, extOpen(len, za, () => r() < 0.3), roomAt(cfg.cols - 1, j).paper, 'brick');
+    wallZ(X0, za, zb, extOpen(len, za, () => r() < 0.3), extMat(), wallMat(roomAt(0, j), 2), -1);
+    wallZ(X0 + W, za, zb, extOpen(len, za, () => r() < 0.3), wallMat(roomAt(cfg.cols - 1, j), 3), extMat(), 1);
   }
-  // poteaux d'angle
-  for (const x of [X0, X0 + W]) for (const z of [Z0, Z0 + D]) addWallBox(x - 0.2, 0, z - 0.2, x + 0.2, WALL_H + 0.05, z + 0.2, 'brick');
-  // plinthes (décor seulement)
+  for (const x of [X0, X0 + W]) for (const z of [Z0, Z0 + Dp]) addWallBox(x - 0.2, 0, z - 0.2, x + 0.2, WALL_H + 0.05, z + 0.2, 'renderGrey');
+  // plinthes
   for (const room of rooms) {
     const t = WALL_T / 2;
-    B.box(room.x0 + t, 0.04, room.z0 + t, room.x1 - t, 0.14, room.z0 + t + 0.02, 'trim');
-    B.box(room.x0 + t, 0.04, room.z1 - t - 0.02, room.x1 - t, 0.14, room.z1 - t, 'trim');
-    B.box(room.x0 + t, 0.04, room.z0 + t, room.x0 + t + 0.02, 0.14, room.z1 - t, 'trim');
-    B.box(room.x1 - t - 0.02, 0.04, room.z0 + t, room.x1 - t, 0.14, room.z1 - t, 'trim');
+    B.box(room.x0 + t, 0.04, room.z0 + t, room.x1 - t, 0.13, room.z0 + t + 0.02, 'trim');
+    B.box(room.x0 + t, 0.04, room.z1 - t - 0.02, room.x1 - t, 0.13, room.z1 - t, 'trim');
+    B.box(room.x0 + t, 0.04, room.z0 + t, room.x0 + t + 0.02, 0.13, room.z1 - t, 'trim');
+    B.box(room.x1 - t - 0.02, 0.04, room.z0 + t, room.x1 - t, 0.13, room.z1 - t, 'trim');
   }
 
-  // ---------- meubles
-  const solid = (x0, y0, z0, x1, y1, z1, mats, opts) => { B.box(x0, y0, z0, x1, y1, z1, mats); phys.add(x0, y0, z0, x1, y1, z1, opts); };
-  const overlaps = (a, b) => a.x0 < b.x1 && a.x1 > b.x0 && a.z0 < b.z1 && a.z1 > b.z0;
+  // ---------- toit (deux pans, débord, gouttières, cheminée)
+  {
+    const alongX = W >= Dp;
+    const short = alongX ? Dp : W;
+    const rh = Math.min(5.5, short * 0.32);
+    const ov = 0.6;
+    const roofGeo = gableRoof(W + 0.4, Dp + 0.4, rh, ov, alongX, 1.6);
+    const ends = gableEnds(W + 0.4, Dp + 0.4, rh, ov, alongX);
+    const roofMat = B.buckets.get('roof').mat, gableMat = B.buckets.get('gable').mat;
+    const rm = new THREE.Mesh(roofGeo, roofMat); rm.position.y = WALL_H; rm.castShadow = true; rm.receiveShadow = true; roofGroup.add(rm);
+    const em = new THREE.Mesh(ends, gableMat); em.position.y = WALL_H; em.castShadow = true; em.receiveShadow = true; roofGroup.add(em);
+    // bandeau de rive (sous le toit), gouttières et descentes
+    const hw = (W + 0.4) / 2 + ov, hd = (Dp + 0.4) / 2 + ov;
+    if (alongX) {
+      for (const s of [-1, 1]) {
+        DR.box(hw * 2, 0.18, 0.05, 0x2b2e33, [0, WALL_H - 0.05, s * hd]);
+        DR.cyl(0.07, 0.07, hw * 2, 0x6d7177, [0, WALL_H - 0.04, s * (hd + 0.05)], [0, 0, Math.PI / 2], 8);
+        for (const x of [-hw + 0.3, hw - 0.3]) DR.cyl(0.045, 0.045, WALL_H, 0x6d7177, [x, WALL_H / 2, s * (hd + 0.05)], [0, 0, 0], 8);
+      }
+    } else {
+      for (const s of [-1, 1]) {
+        DR.box(0.05, 0.18, hd * 2, 0x2b2e33, [s * hw, WALL_H - 0.05, 0]);
+        DR.cyl(0.07, 0.07, hd * 2, 0x6d7177, [s * (hw + 0.05), WALL_H - 0.04, 0], [Math.PI / 2, 0, 0], 8);
+        for (const z of [-hd + 0.3, hd - 0.3]) DR.cyl(0.045, 0.045, WALL_H, 0x6d7177, [s * (hw + 0.05), WALL_H / 2, z], [0, 0, 0], 8);
+      }
+    }
+    // cheminée
+    const cx = alongX ? W * 0.25 : short * 0.18, cz = alongX ? -short * 0.18 : Dp * 0.25;
+    B.box(cx - 0.4, WALL_H, cz - 0.4, cx + 0.4, WALL_H + rh + 1.0, cz + 0.4, 'chimney');
+    DR.box(0.95, 0.1, 0.95, 0x3a3d42, [cx, WALL_H + rh + 1.05, cz]);
+    DR.cyl(0.1, 0.1, 0.4, 0x3a3d42, [cx, WALL_H + rh + 1.3, cz], [0, 0, 0], 10);
+    // panneaux solaires
+    if (r() < 0.7) {
+      const slopeA = Math.atan2(rh, (alongX ? Dp : W) / 2 + ov);
+      const nP = Math.max(2, Math.floor((alongX ? W : Dp) / 3));
+      for (let k = 0; k < nP; k++) {
+        const t = -((nP - 1) / 2) + k;
+        const sp = new ColorBuilder();
+        sp.box(1.6, 0.05, 1.0, 0x1b2a44, [0, 0, 0]);
+        for (let g = -1; g <= 1; g++) sp.box(0.01, 0.052, 1.0, 0x8a96a8, [g * 0.53, 0, 0]);
+        sp.box(1.62, 0.055, 0.02, 0xc9ced4, [0, 0, 0.5]); sp.box(1.62, 0.055, 0.02, 0xc9ced4, [0, 0, -0.5]);
+        const geo = sp.build();
+        const d = ((alongX ? Dp : W) / 2 + ov) * 0.5;
+        const y = WALL_H + rh * 0.5 + 0.06;
+        if (alongX) { geo.rotateX(slopeA); DR.addBuilt(geo, [t * 1.75, y, d], 0); }
+        else { geo.rotateX(slopeA); DR.addBuilt(geo, [d, y, t * 1.75], Math.PI / 2); }
+        geo.dispose();
+      }
+    }
+  }
 
-  // Place un meuble (largeur w le long du mur, profondeur d) contre un mur aléatoire de la pièce
-  function placeAgainstWall(room, w, d, buildFn, tries = 14) {
-    const m = WALL_T / 2 + 0.05;
+  // ---------- porches des portes extérieures (auvent, marches, appliques, paillasson)
+  for (const d of extDoors) {
+    const o = d.out, w = d.w + 0.8;
+    if (d.axis === 'x') {
+      const zf = d.z + o * (WALL_T / 2);
+      B.box(d.x - w / 2, 0.025, Math.min(zf, zf + o * 1.3), d.x + w / 2, 0.14, Math.max(zf, zf + o * 1.3), 'stone');
+      B.box(d.x - w / 2 - 0.2, DOOR_H + 0.25, Math.min(zf, zf + o * 1.4), d.x + w / 2 + 0.2, DOOR_H + 0.35, Math.max(zf, zf + o * 1.4), 'frame');
+      for (const sx of [-1, 1]) { D.box(0.12, 0.25, 0.12, 0x2b2e33, [d.x + sx * (d.w / 2 + 0.3), 1.9, zf + o * 0.08]); glow.box(0.08, 0.15, 0.04, 0xffe2a8, [d.x + sx * (d.w / 2 + 0.3), 1.9, zf + o * 0.15]); }
+      D.box(1.0, 0.02, 0.6, 0x5b4636, [d.x, 0.15, zf + o * 0.5]);
+    } else {
+      const xf = d.x + o * (WALL_T / 2);
+      B.box(Math.min(xf, xf + o * 1.3), 0.025, d.z - w / 2, Math.max(xf, xf + o * 1.3), 0.14, d.z + w / 2, 'stone');
+      B.box(Math.min(xf, xf + o * 1.4), DOOR_H + 0.25, d.z - w / 2 - 0.2, Math.max(xf, xf + o * 1.4), DOOR_H + 0.35, d.z + w / 2 + 0.2, 'frame');
+      for (const sz of [-1, 1]) { D.box(0.12, 0.25, 0.12, 0x2b2e33, [xf + o * 0.08, 1.9, d.z + sz * (d.w / 2 + 0.3)]); glow.box(0.04, 0.15, 0.08, 0xffe2a8, [xf + o * 0.15, 1.9, d.z + sz * (d.w / 2 + 0.3)]); }
+      D.box(0.6, 0.02, 1.0, 0x5b4636, [xf + o * 0.5, 0.15, d.z]);
+    }
+  }
+
+  // ---------- mobilier
+  const solid = (x0, y0, z0, x1, y1, z1, opts) => phys.add(x0, y0, z0, x1, y1, z1, opts);
+  const ROT = [Math.PI, -Math.PI / 2, 0, Math.PI / 2]; // dir 0 : mur -z ; 1 : mur -x ; 2 : mur +z ; 3 : mur +x
+  function placeAgainstWall(room, w, d, buildFn, tries = 16, tall = false) {
+    const m = WALL_T / 2 + 0.04;
     for (let t = 0; t < tries; t++) {
       const side = r.int(0, 3);
       let rect, dir;
@@ -224,326 +372,335 @@ export function generateMap(mapKey, seed) {
       else { const z = r.range(room.z0 + m, room.z1 - m - w); rect = { x0: room.x1 - m - d, x1: room.x1 - m, z0: z, z1: z + w }; dir = 3; }
       if (rect.x0 < room.x0 + m - 0.01 || rect.x1 > room.x1 - m + 0.01 || rect.z0 < room.z0 + m - 0.01 || rect.z1 > room.z1 - m + 0.01) continue;
       if (doorZones.some(z => overlaps(z, rect))) continue;
+      if (tall && windowZones.some(z => overlaps(z, rect))) continue;
       const pad = { x0: rect.x0 - 0.5, x1: rect.x1 + 0.5, z0: rect.z0 - 0.5, z1: rect.z1 + 0.5 };
       if (room.rects.some(q => overlaps(q, pad))) continue;
+      rect.tall = tall;
       room.rects.push(rect);
-      buildFn(rect, dir);
+      buildFn(rect, dir, (rect.x0 + rect.x1) / 2, (rect.z0 + rect.z1) / 2);
       return rect;
     }
     return null;
   }
-  function placeFree(room, w, d, buildFn, tries = 14) {
-    const m = 1.0;
+  function placeFree(room, w, d, buildFn, tries = 16, margin = 1.0) {
     for (let t = 0; t < tries; t++) {
-      if (room.x1 - room.x0 - 2 * m - w < 0 || room.z1 - room.z0 - 2 * m - d < 0) return null;
-      const x = r.range(room.x0 + m, room.x1 - m - w), z = r.range(room.z0 + m, room.z1 - m - d);
+      if (room.x1 - room.x0 - 2 * margin - w < 0 || room.z1 - room.z0 - 2 * margin - d < 0) return null;
+      const x = r.range(room.x0 + margin, room.x1 - margin - w), z = r.range(room.z0 + margin, room.z1 - margin - d);
       const rect = { x0: x, x1: x + w, z0: z, z1: z + d };
       if (doorZones.some(q => overlaps(q, rect))) continue;
       const pad = { x0: x - 0.7, x1: x + w + 0.7, z0: z - 0.7, z1: z + d + 0.7 };
       if (room.rects.some(q => overlaps(q, pad))) continue;
       room.rects.push(rect);
-      buildFn(rect);
+      buildFn(rect, (x + x + w) / 2, (z + z + d) / 2);
       return rect;
     }
     return null;
   }
-  // rectangle "frontal" : renvoie un sous-rectangle collé au mur (dir 0: mur -z, 2: +z, 1: -x, 3: +x), profondeur dd depuis le mur
-  function sub(rect, dir, from, to) {
-    if (dir === 0) return [rect.x0, rect.z0 + from, rect.x1, rect.z0 + to];
-    if (dir === 2) return [rect.x0, rect.z1 - to, rect.x1, rect.z1 - from];
-    if (dir === 1) return [rect.x0 + from, rect.z0, rect.x0 + to, rect.z1];
-    return [rect.x1 - to, rect.z0, rect.x1 - from, rect.z1];
-  }
+  const put = (geo, cx, cz, rot) => { D.addBuilt(geo, [cx, 0.04, cz], rot); geo.dispose(); };
+  const box = (rc, h, opts) => solid(rc.x0, 0, rc.z0, rc.x1, h, rc.z1, opts);
+  const along = (dir) => dir === 0 || dir === 2;
 
   const F = {
     sofa(room) {
-      const mat = r.pick(['sofaR', 'sofaG', 'sofaB']);
-      placeAgainstWall(room, 2.2, 0.95, (rc, dir) => {
-        const [a0, b0, a1, b1] = sub(rc, dir, 0, 0.95);
-        solid(a0, 0, b0, a1, 0.45, b1, mat);
-        const [c0, d0, c1, d1] = sub(rc, dir, 0, 0.25);
-        solid(c0, 0.45, d0, c1, 0.95, d1, mat);
-        // accoudoirs
-        if (dir === 0 || dir === 2) { solid(a0, 0.45, b0, a0 + 0.2, 0.68, b1, mat); solid(a1 - 0.2, 0.45, b0, a1, 0.68, b1, mat); }
-        else { solid(a0, 0.45, b0, a1, 0.68, b0 + 0.2, mat); solid(a0, 0.45, b1 - 0.2, a1, 0.68, b1, mat); }
-      });
+      const col = r.pick([0x6d7f8a, 0x8a6d5a, 0x4f6b58, 0x9a8f80, 0x3f4f6b]);
+      placeAgainstWall(room, 2.3, 0.95, (rc, dir, cx, cz) => { put(P.sofa(2.3, 0.95, col, r.pick([0xe9c46a, 0xe76f51, 0xf4f1de])), cx, cz, ROT[dir]); box(rc, 0.55); });
     },
     tv(room) {
-      placeAgainstWall(room, 1.8, 0.5, (rc, dir) => {
-        const [a0, b0, a1, b1] = sub(rc, dir, 0, 0.5);
-        solid(a0, 0, b0, a1, 0.5, b1, 'woodDark');
-        const [c0, d0, c1, d1] = sub(rc, dir, 0.15, 0.25);
-        const sx = (dir === 0 || dir === 2) ? 0.15 : 0, sz = sx ? 0 : 0.15;
-        solid(c0 + sx, 0.55, d0 + sz, c1 - sx, 1.35, d1 - sz, 'black');
-        const [e0, f0, e1, f1] = sub(rc, dir, 0.25, 0.27);
-        B.box(e0 + sx + 0.05, 0.6, f0 + sz + 0.05, e1 - sx - 0.05, 1.3, f1 - sz - 0.05, 'screen');
+      placeAgainstWall(room, 1.9, 0.45, (rc, dir, cx, cz) => { put(P.tvUnit(1.9, 0.45), cx, cz, ROT[dir]); box(rc, 0.5); });
+    },
+    coffee(room) {
+      placeFree(room, 1.1, 0.65, (rc, cx, cz) => {
+        put(P.coffeeTable(1.1, 0.65), cx, cz, 0);
+        solid(rc.x0, 0, rc.z0, rc.x1, 0.45, rc.z1, { bullet: false });
+        const rug = new THREE.Mesh(new THREE.PlaneGeometry(rc.x1 - rc.x0 + 1.6, rc.z1 - rc.z0 + 1.2).rotateX(-Math.PI / 2), B.buckets.get(r() < 0.5 ? 'rugA' : 'rugB').mat);
+        rug.position.set(cx, 0.047, cz); rug.receiveShadow = true; group.add(rug);
       });
     },
-    table(room, w = 1.7, d = 1.0) {
-      placeFree(room, w, d, (rc) => {
-        B.box(rc.x0, 0.72, rc.z0, rc.x1, 0.78, rc.z1, 'woodLight');
-        for (const [x, z] of [[rc.x0 + 0.08, rc.z0 + 0.08], [rc.x1 - 0.14, rc.z0 + 0.08], [rc.x0 + 0.08, rc.z1 - 0.14], [rc.x1 - 0.14, rc.z1 - 0.14]]) B.box(x, 0, z, x + 0.06, 0.72, z + 0.06, 'woodDark');
-        phys.add(rc.x0, 0, rc.z0, rc.x1, 0.78, rc.z1, { bullet: false });
-        phys.add(rc.x0, 0.72, rc.z0, rc.x1, 0.78, rc.z1, { solid: false });
-        // chaises
-        for (const s of [-1, 1]) {
-          const cx = (rc.x0 + rc.x1) / 2, cz = s < 0 ? rc.z0 - 0.5 : rc.z1 + 0.05;
-          B.box(cx - 0.22, 0.42, cz, cx + 0.22, 0.47, cz + 0.45, 'woodDark');
-          B.box(cx - 0.22, 0, cz + 0.05, cx - 0.18, 0.42, cz + 0.09, 'woodDark');
-          B.box(cx + 0.18, 0, cz + 0.05, cx + 0.22, 0.42, cz + 0.09, 'woodDark');
-          B.box(cx - 0.22, 0, cz + 0.36, cx - 0.18, 0.42, cz + 0.4, 'woodDark');
-          B.box(cx + 0.18, 0, cz + 0.36, cx + 0.22, 0.42, cz + 0.4, 'woodDark');
-          const bz = s < 0 ? cz : cz + 0.41;
-          B.box(cx - 0.22, 0.47, bz, cx + 0.22, 1.0, bz + 0.04, 'woodDark');
-          phys.add(cx - 0.22, 0, cz, cx + 0.22, 0.47, cz + 0.45, { bullet: false });
-        }
-      });
-    },
-    bed(room) {
-      const blanket = r.pick(['bedC', 'sofaB', 'sofaR', 'sofaG']);
-      placeAgainstWall(room, 1.7, 2.2, (rc, dir) => {
-        solid(rc.x0, 0, rc.z0, rc.x1, 0.35, rc.z1, 'woodDark');
-        B.box(rc.x0 + 0.05, 0.35, rc.z0 + 0.05, rc.x1 - 0.05, 0.55, rc.z1 - 0.05, 'bedW');
-        phys.add(rc.x0, 0.35, rc.z0, rc.x1, 0.55, rc.z1);
-        const [h0, i0, h1, i1] = sub(rc, dir, 0, 0.1);
-        solid(h0, 0, i0, h1, 1.15, i1, 'woodDark');
-        const [p0, q0, p1, q1] = sub(rc, dir, 0.15, 0.55);
-        B.box(p0 + 0.15, 0.55, q0, p1 - 0.15, 0.68, q1, 'white');
-        const [b0, c0, b1, c1] = sub(rc, dir, 0.75, 2.15);
-        B.box(b0, 0.55, c0, b1, 0.6, c1, blanket);
-      }, 20);
-    },
-    wardrobe(room) {
-      placeAgainstWall(room, 1.3, 0.6, (rc, dir) => {
-        solid(rc.x0, 0, rc.z0, rc.x1, 2.05, rc.z1, 'woodLight');
-        const [a0, b0, a1, b1] = sub(rc, dir, 0.6, 0.62);
-        B.box(a0 + 0.02, 0.05, b0, a1 - 0.02, 2.0, b1, 'woodDark');
-      });
+    lamp(room) {
+      placeAgainstWall(room, 0.4, 0.4, (rc, dir, cx, cz) => { put(P.floorLamp(), cx, cz, 0); solid(cx - 0.15, 0, cz - 0.15, cx + 0.15, 1.75, cz + 0.15); glow.cyl(0.12, 0.12, 0.02, 0xfff1c4, [cx, 1.5, cz], [0, 0, 0], 12); });
     },
     shelf(room) {
-      placeAgainstWall(room, 1.4, 0.38, (rc, dir) => {
-        solid(rc.x0, 0, rc.z0, rc.x1, 1.95, rc.z1, 'woodDark');
-        const along = dir === 0 || dir === 2;
-        for (let k = 0; k < 4; k++) {
-          const y = 0.15 + k * 0.45;
-          let pos = 0.05;
-          while (pos < 1.3) {
-            const bw = r.range(0.04, 0.09), bh = r.range(0.22, 0.36);
-            const mat = r.pick(['red', 'green', 'yellow', 'blue', 'white', 'black']);
-            const [a0, b0, a1, b1] = sub(rc, dir, 0.38, 0.4);
-            if (along) B.box(rc.x0 + pos, y, Math.min(b0, b1) - 0.0, rc.x0 + pos + bw, y + bh, Math.max(b0, b1), mat);
-            else B.box(Math.min(a0, a1), y, rc.z0 + pos, Math.max(a0, a1), y + bh, rc.z0 + pos + bw, mat);
-            pos += bw + 0.01;
-          }
+      placeAgainstWall(room, 1.4, 0.36, (rc, dir, cx, cz) => { put(P.bookshelf(1.4, 0.36, r), cx, cz, ROT[dir]); box(rc, 1.95); }, 16, true);
+    },
+    dining(room) {
+      placeFree(room, 1.8, 0.95, (rc, cx, cz) => {
+        put(P.diningTable(1.8, 0.95), cx, cz, 0);
+        solid(rc.x0, 0, rc.z0, rc.x1, 0.77, rc.z1, { bullet: false });
+        solid(rc.x0, 0.72, rc.z0, rc.x1, 0.77, rc.z1, { solid: false });
+        const chairCol = r.pick([P.PAL.oak, 0x2b2e33, 0xf1f0ec]);
+        for (const sx of [-0.45, 0.45]) {
+          put(P.chair(chairCol), cx + sx, cz - 0.75, Math.PI); solid(cx + sx - 0.22, 0, cz - 0.97, cx + sx + 0.22, 0.48, cz - 0.53, { bullet: false });
+          put(P.chair(chairCol), cx + sx, cz + 0.75, 0); solid(cx + sx - 0.22, 0, cz + 0.53, cx + sx + 0.22, 0.48, cz + 0.97, { bullet: false });
         }
+        const pg = P.pendant(r.pick([0x1b1c1f, 0xc8a24a, 0xf1f0ec])); D.addBuilt(pg, [cx, WALL_H, cz], 0); pg.dispose();
+        glow.cyl(0.19, 0.19, 0.01, 0xfff3d1, [cx, WALL_H - 1.115, cz], [0, 0, 0], 16);
       });
     },
-    counter(room) {
-      placeAgainstWall(room, Math.min(3.2, room.x1 - room.x0 - 1.5), 0.65, (rc, dir) => {
-        solid(rc.x0, 0, rc.z0, rc.x1, 0.9, rc.z1, 'white');
-        B.box(rc.x0 - 0.02, 0.9, rc.z0 - 0.02, rc.x1 + 0.02, 0.95, rc.z1 + 0.02, 'black');
-        phys.add(rc.x0, 0.9, rc.z0, rc.x1, 0.95, rc.z1);
-        const [a0, b0, a1, b1] = sub(rc, dir, 0.1, 0.45);
-        const mx = (a0 + a1) / 2, mz = (b0 + b1) / 2;
-        B.box(mx - 0.25, 0.92, mz - 0.18, mx + 0.25, 0.96, mz + 0.18, 'steel');
-      });
-      placeAgainstWall(room, 0.8, 0.75, (rc) => {
-        solid(rc.x0, 0, rc.z0, rc.x1, 1.95, rc.z1, 'steel');
+    kitchen(room) {
+      const w = Math.min(3.4, Math.max(room.x1 - room.x0, room.z1 - room.z0) - 2);
+      placeAgainstWall(room, w, 0.65, (rc, dir, cx, cz) => { put(P.kitchenRun(w, 0.65, r), cx, cz, ROT[dir]); box(rc, 0.94); }, 20, true);
+      placeAgainstWall(room, 0.8, 0.72, (rc, dir, cx, cz) => { put(P.fridge(0.8, 0.72), cx, cz, ROT[dir]); box(rc, 1.9); }, 16, true);
+    },
+    bed(room) {
+      const blanket = r.pick([0xc9824a, 0x3b5f8e, 0x8e3b4f, 0x4f7a5a, 0xd9c7a6]);
+      placeAgainstWall(room, 1.7, 2.15, (rc, dir, cx, cz) => {
+        put(P.bed(1.6, 2.05, blanket, r), cx, cz, ROT[dir]);
+        box(rc, 0.55);
+        // tables de chevet
+        for (const s of [-1, 1]) {
+          const off = s * 1.12, tw = [[0, -0.82], [-0.82, 0], [0, 0.82], [0.82, 0]][dir];
+          const nx = (along(dir) ? cx + off : cx) + tw[0], nz = (along(dir) ? cz : cz + off) + tw[1];
+          const nr = { x0: nx - 0.25, x1: nx + 0.25, z0: nz - 0.25, z1: nz + 0.25 };
+          if (nr.x0 < room.x0 + 0.15 || nr.x1 > room.x1 - 0.15 || nr.z0 < room.z0 + 0.15 || nr.z1 > room.z1 - 0.15) continue;
+          if (doorZones.some(q => overlaps(q, nr)) || room.rects.some(q => q !== rc && overlaps(q, nr))) continue;
+          put(P.nightstand(), nx, nz, ROT[dir]);
+          solid(nr.x0, 0, nr.z0, nr.x1, 0.55, nr.z1);
+        }
+      }, 24);
+    },
+    wardrobe(room) {
+      placeAgainstWall(room, 1.4, 0.62, (rc, dir, cx, cz) => { put(P.wardrobe(1.4, 0.62), cx, cz, ROT[dir]); box(rc, 2.08); }, 16, true);
+    },
+    desk(room) {
+      placeAgainstWall(room, 1.5, 0.72, (rc, dir, cx, cz) => {
+        put(P.desk(1.5, 0.72, r), cx, cz, ROT[dir]);
+        solid(rc.x0, 0, rc.z0, rc.x1, 0.78, rc.z1, { bullet: false });
+        solid(rc.x0, 0.72, rc.z0, rc.x1, 0.78, rc.z1, { solid: false });
+        const off = [[0, 0.7], [0.7, 0], [0, -0.7], [-0.7, 0]][dir];
+        put(P.officeChair(r.pick([0x1b1c1f, 0x3d5a6c, 0x7a2e2e])), cx + off[0], cz + off[1], ROT[(dir + 2) % 4]);
       });
     },
     bath(room) {
-      placeAgainstWall(room, 1.75, 0.85, (rc) => {
-        solid(rc.x0, 0, rc.z0, rc.x1, 0.58, rc.z1, 'white');
-        B.box(rc.x0 + 0.1, 0.5, rc.z0 + 0.1, rc.x1 - 0.1, 0.59, rc.z1 - 0.1, 'tile');
-      });
-      placeAgainstWall(room, 0.7, 0.5, (rc) => {
-        solid(rc.x0, 0, rc.z0, rc.x1, 0.85, rc.z1, 'white');
-        B.box(rc.x0 + 0.1, 0.85, rc.z0 + 0.1, rc.x1 - 0.1, 0.9, rc.z1 - 0.1, 'steel');
-      });
+      placeAgainstWall(room, 1.75, 0.82, (rc, dir, cx, cz) => { put(P.bathtub(1.75, 0.82), cx, cz, ROT[dir]); box(rc, 0.58); });
+      placeAgainstWall(room, 0.5, 0.7, (rc, dir, cx, cz) => { put(P.toilet(), cx, cz, ROT[dir]); box(rc, 0.5); });
+      placeAgainstWall(room, 0.9, 0.48, (rc, dir, cx, cz) => { put(P.vanity(0.9), cx, cz, ROT[dir]); box(rc, 0.9); });
     },
-    desk(room) {
-      placeAgainstWall(room, 1.5, 0.75, (rc, dir) => {
-        B.box(rc.x0, 0.72, rc.z0, rc.x1, 0.78, rc.z1, 'woodLight');
-        B.box(rc.x0, 0, rc.z0, rc.x0 + 0.06, 0.72, rc.z1, 'woodDark');
-        B.box(rc.x1 - 0.06, 0, rc.z0, rc.x1, 0.72, rc.z1, 'woodDark');
-        phys.add(rc.x0, 0, rc.z0, rc.x1, 0.78, rc.z1, { bullet: false });
-        phys.add(rc.x0, 0.72, rc.z0, rc.x1, 0.78, rc.z1, { solid: false });
-        const [a0, b0, a1, b1] = sub(rc, dir, 0.1, 0.16);
-        const cx = (a0 + a1) / 2, cz = (b0 + b1) / 2;
-        const along = dir === 0 || dir === 2;
-        if (along) { B.box(cx - 0.35, 0.85, b0, cx + 0.35, 1.25, b1, 'black'); B.box(cx - 0.05, 0.78, b0, cx + 0.05, 0.85, b1, 'black'); }
-        else { B.box(a0, 0.85, cz - 0.35, a1, 1.25, cz + 0.35, 'black'); B.box(a0, 0.78, cz - 0.05, a1, 0.85, cz + 0.05, 'black'); }
-      });
+    pool(room) {
+      placeFree(room, 2.5, 1.4, (rc, cx, cz) => { put(P.poolTable(2.5, 1.4), cx, cz, 0); box(rc, 0.85); });
+    },
+    arcade(room) {
+      placeAgainstWall(room, 0.72, 0.76, (rc, dir, cx, cz) => { put(P.arcade(r.pick([0xe74c3c, 0x8e44ad, 0x16a085])), cx, cz, ROT[dir]); box(rc, 1.8); }, 16, true);
+    },
+    car(room) { placeFree(room, 1.9, 4.4, (rc, cx, cz) => { put(P.car(r.pick([0xc0392b, 0x2c3e50, 0xecf0f1, 0x16a085])), cx, cz, 0); carPhys(cx, cz, false); }, 10, 0.6); },
+    garageShelf(room) {
+      placeAgainstWall(room, 1.8, 0.48, (rc, dir, cx, cz) => { put(P.garageShelf(1.8, r), cx, cz, ROT[dir]); box(rc, 1.95); }, 16, true);
     },
     crates(room, n = 2) {
       for (let k = 0; k < n; k++) {
-        const s = r.range(0.8, 1.05);
-        placeFree(room, s, s, (rc) => {
-          solid(rc.x0, 0, rc.z0, rc.x1, s, rc.z1, 'crate');
-          B.box(rc.x0 - 0.01, s * 0.45, rc.z0 - 0.01, rc.x1 + 0.01, s * 0.55, rc.z1 + 0.01, 'crateDark');
-          if (r() < 0.45) {
-            const t = s * 0.75, ox = rc.x0 + (s - t) / 2, oz = rc.z0 + (s - t) / 2;
-            solid(ox, s, oz, ox + t, s + t, oz + t, 'crate');
-          }
-        });
+        const s = r.range(0.8, 1.0);
+        placeFree(room, s, s, (rc, cx, cz) => {
+          put(P.crate(s), cx, cz, 0); box(rc, s);
+          if (r() < 0.4) { const t = s * 0.72; D.addBuilt(P.crate(t), [cx, s + 0.04, cz], r() * 0.5); solid(cx - t / 2, s, cz - t / 2, cx + t / 2, s + t, cz + t / 2); }
+        }, 16, 0.8);
       }
     },
-    pool(room) {
-      placeFree(room, 2.6, 1.4, (rc) => {
-        solid(rc.x0, 0, rc.z0, rc.x1, 0.85, rc.z1, 'woodDark');
-        B.box(rc.x0 + 0.1, 0.85, rc.z0 + 0.1, rc.x1 - 0.1, 0.88, rc.z1 - 0.1, 'sofaG');
-        phys.add(rc.x0, 0.85, rc.z0, rc.x1, 0.88, rc.z1);
-      });
+    barrel(room) {
+      placeAgainstWall(room, 0.62, 0.62, (rc, dir, cx, cz) => { put(P.barrel(r.pick([0x2e6da4, 0xc0392b, 0x4b5a2a])), cx, cz, 0); box(rc, 0.9); });
     },
-    car(room) {
-      placeFree(room, 1.9, 4.0, (rc) => buildCar(rc));
+    plant(room) {
+      placeAgainstWall(room, 0.45, 0.45, (rc, dir, cx, cz) => { put(P.plant(r, r() < 0.5), cx, cz, r() * 6); solid(cx - 0.2, 0, cz - 0.2, cx + 0.2, 0.5, cz + 0.2); });
     },
   };
-
-  function buildCar(rc) {
-    const along = (rc.z1 - rc.z0) > (rc.x1 - rc.x0);
-    solid(rc.x0, 0.3, rc.z0, rc.x1, 0.95, rc.z1, 'carBody');
-    if (along) {
-      const z0 = rc.z0 + 1.0, z1 = rc.z1 - 1.2;
-      solid(rc.x0 + 0.1, 0.95, z0, rc.x1 - 0.1, 1.5, z1, 'glass');
-      B.box(rc.x0 + 0.12, 1.48, z0 + 0.05, rc.x1 - 0.12, 1.55, z1 - 0.05, 'carBody');
-      for (const z of [rc.z0 + 0.7, rc.z1 - 0.7]) for (const x of [rc.x0 - 0.05, rc.x1 - 0.2]) B.box(x, 0, z - 0.33, x + 0.25, 0.65, z + 0.33, 'tire');
-    } else {
-      const x0 = rc.x0 + 1.0, x1 = rc.x1 - 1.2;
-      solid(x0, 0.95, rc.z0 + 0.1, x1, 1.5, rc.z1 - 0.1, 'glass');
-      B.box(x0 + 0.05, 1.48, rc.z0 + 0.12, x1 - 0.05, 1.55, rc.z1 - 0.12, 'carBody');
-      for (const x of [rc.x0 + 0.7, rc.x1 - 0.7]) for (const z of [rc.z0 - 0.05, rc.z1 - 0.2]) B.box(x - 0.33, 0, z, x + 0.33, 0.65, z + 0.25, 'tire');
-    }
-    phys.add(rc.x0, 0, rc.z0, rc.x1, 0.3, rc.z1);
+  function carPhys(cx, cz, rotated) {
+    if (!rotated) { solid(cx - 0.9, 0.3, cz - 2.15, cx + 0.9, 0.95, cz + 2.15); solid(cx - 0.8, 0.95, cz - 0.9, cx + 0.8, 1.45, cz + 1.3); solid(cx - 0.9, 0, cz - 2.15, cx + 0.9, 0.3, cz + 2.15); }
+    else { solid(cx - 2.15, 0.3, cz - 0.9, cx + 2.15, 0.95, cz + 0.9); solid(cx - 1.3, 0.95, cz - 0.8, cx + 0.9, 1.45, cz + 0.8); solid(cx - 2.15, 0, cz - 0.9, cx + 2.15, 0.3, cz + 0.9); }
   }
 
   for (const room of rooms) {
     switch (room.type) {
-      case 'salon': F.sofa(room); F.tv(room); F.table(room, 1.2, 0.7); F.shelf(room); break;
-      case 'cuisine': F.counter(room); F.table(room); break;
-      case 'chambre': F.bed(room); F.wardrobe(room); F.desk(room); break;
-      case 'bain': F.bath(room); F.shelf(room); F.crates(room, 1); break;
-      case 'bureau': F.desk(room); F.shelf(room); F.shelf(room); F.crates(room, 1); break;
-      case 'jeux': F.pool(room); F.sofa(room); F.tv(room); break;
-      case 'garage': F.crates(room, 4); F.shelf(room); break;
+      case 'salon': F.sofa(room); F.tv(room); F.coffee(room); F.shelf(room); F.lamp(room); F.plant(room); break;
+      case 'cuisine': F.kitchen(room); F.dining(room); F.plant(room); break;
+      case 'chambre': F.bed(room); F.wardrobe(room); F.desk(room); F.plant(room); break;
+      case 'bain': F.bath(room); F.plant(room); break;
+      case 'bureau': F.desk(room); F.shelf(room); F.shelf(room); F.crates(room, 1); F.plant(room); break;
+      case 'jeux': F.pool(room); F.sofa(room); F.tv(room); F.arcade(room); break;
+      case 'garage': if (room.x1 - room.x0 > 4.2 && room.z1 - room.z0 > 6.4) F.car(room); F.crates(room, 3); F.garageShelf(room); F.barrel(room); break;
     }
-    if (r() < 0.6) F.crates(room, 1);
-    // plantes en pot (décor, petites collisions)
-    if (r() < 0.6) {
-      const m = 0.5;
-      const corners = [[room.x0 + m, room.z0 + m], [room.x1 - m, room.z0 + m], [room.x0 + m, room.z1 - m], [room.x1 - m, room.z1 - m]];
-      const [px, pz] = r.pick(corners);
-      const rect = { x0: px - 0.3, x1: px + 0.3, z0: pz - 0.3, z1: pz + 0.3 };
-      if (!room.rects.some(q => overlaps(q, rect)) && !doorZones.some(q => overlaps(q, rect))) {
-        room.rects.push(rect);
-        extraMeshes.push(['plant', px, pz]);
-        phys.add(px - 0.22, 0, pz - 0.22, px + 0.22, 0.5, pz + 0.22);
+    if (r() < 0.5) F.crates(room, 1);
+    // tableaux aux murs
+    for (let k = 0; k < 2; k++) paintingOn(room);
+  }
+  function paintingOn(room) {
+    const t = WALL_T / 2 + 0.01;
+    for (let tries = 0; tries < 10; tries++) {
+      const side = r.int(0, 3), w = r.range(0.7, 1.3), h = w * r.range(0.6, 0.9), y = 1.55;
+      let rect;
+      if (side < 2) {
+        const x = r.range(room.x0 + 0.5, room.x1 - 0.5 - w), z = side === 0 ? room.z0 + t : room.z1 - t;
+        rect = { x0: x, x1: x + w, z0: z - 0.3, z1: z + 0.3 };
+        if (windowZones.some(q => overlaps(q, rect)) || doorZones.some(q => overlaps(q, rect)) || room.rects.some(q => q.tall && overlaps(q, { x0: rect.x0, x1: rect.x1, z0: rect.z0 - 0.4, z1: rect.z1 + 0.4 }))) continue;
+        const zz = side === 0 ? z : z - 0.03;
+        B.box(x - 0.04, y - 0.04, zz, x + w + 0.04, y + h + 0.04, zz + 0.03, 'frame');
+        const pz = side === 0 ? zz + 0.031 : zz - 0.001;
+        B.box(x, y, Math.min(pz, pz + 0.001), x + w, y + h, Math.max(pz, pz + 0.001) + 0.001, [null, null, null, null, side === 0 ? 'paintings' + r.int(0, 2) : null, side === 1 ? 'paintings' + r.int(0, 2) : null]);
+      } else {
+        const z = r.range(room.z0 + 0.5, room.z1 - 0.5 - w), x = side === 2 ? room.x0 + t : room.x1 - t;
+        rect = { x0: x - 0.3, x1: x + 0.3, z0: z, z1: z + w };
+        if (windowZones.some(q => overlaps(q, rect)) || doorZones.some(q => overlaps(q, rect)) || room.rects.some(q => q.tall && overlaps(q, { x0: rect.x0 - 0.4, x1: rect.x1 + 0.4, z0: rect.z0, z1: rect.z1 }))) continue;
+        const xx = side === 2 ? x : x - 0.03;
+        B.box(xx, y - 0.04, z - 0.04, xx + 0.03, y + h + 0.04, z + w + 0.04, 'frame');
+        const px = side === 2 ? xx + 0.031 : xx - 0.002;
+        B.box(px, y, z, px + 0.001, y + h, z + w, [side === 2 ? 'paintings' + r.int(0, 2) : null, side === 3 ? 'paintings' + r.int(0, 2) : null, null, null, null, null]);
       }
+      return;
     }
-    // lampe de plafond (décor)
-    extraMeshes.push(['lamp', (room.x0 + room.x1) / 2, (room.z0 + room.z1) / 2]);
   }
 
   // ---------- jardin
-  const yardRects = [{ x0: X0 - 1.5, x1: X0 + W + 1.5, z0: Z0 - 1.5, z1: Z0 + D + 1.5 }];
-  // clôture invisible + visuelle
   const fx0 = bounds.minX, fx1 = bounds.maxX, fz0 = bounds.minZ, fz1 = bounds.maxZ;
   phys.add(fx0 - 1, 0, fz0 - 1, fx0, 6, fz1 + 1, { bullet: false });
   phys.add(fx1, 0, fz0 - 1, fx1 + 1, 6, fz1 + 1, { bullet: false });
   phys.add(fx0 - 1, 0, fz0 - 1, fx1 + 1, 6, fz0, { bullet: false });
   phys.add(fx0 - 1, 0, fz1, fx1 + 1, 6, fz1 + 1, { bullet: false });
-  for (let x = fx0; x <= fx1; x += 1.2) {
-    B.box(x - 0.05, 0, fz0 - 0.05, x + 0.05, 1.1, fz0 + 0.05, 'fence');
-    B.box(x - 0.05, 0, fz1 - 0.05, x + 0.05, 1.1, fz1 + 0.05, 'fence');
-  }
-  for (let z = fz0; z <= fz1; z += 1.2) {
-    B.box(fx0 - 0.05, 0, z - 0.05, fx0 + 0.05, 1.1, z + 0.05, 'fence');
-    B.box(fx1 - 0.05, 0, z - 0.05, fx1 + 0.05, 1.1, z + 0.05, 'fence');
-  }
-  for (const y of [0.4, 0.85]) {
-    B.box(fx0, y, fz0 - 0.03, fx1, y + 0.08, fz0 + 0.03, 'fence');
-    B.box(fx0, y, fz1 - 0.03, fx1, y + 0.08, fz1 + 0.03, 'fence');
-    B.box(fx0 - 0.03, y, fz0, fx0 + 0.03, y + 0.08, fz1, 'fence');
-    B.box(fx1 - 0.03, y, fz0, fx1 + 0.03, y + 0.08, fz1, 'fence');
-  }
+  // clôture moderne à lames horizontales
+  const fenceSeg = (x0, z0, x1, z1) => {
+    for (let k = 0; k < 5; k++) B.box(x0, 0.12 + k * 0.24, z0, x1, 0.12 + k * 0.24 + 0.17, z1, 'fence');
+  };
+  fenceSeg(fx0, fz1 - 0.04, fx1, fz1 + 0.04);
+  fenceSeg(fx0 - 0.04, fz0, fx0 + 0.04, fz1);
+  fenceSeg(fx1 - 0.04, fz0, fx1 + 0.04, fz1);
+  // devant : portail ouvert sur l'allée
+  const gateX = colX[1] + colW[1] / 2;
+  fenceSeg(fx0, fz0 - 0.04, gateX - 1.8, fz0 + 0.04);
+  fenceSeg(gateX + 1.8, fz0 - 0.04, fx1, fz0 + 0.04);
+  for (let x = fx0; x <= fx1 + 0.01; x += 2.4) for (const z of [fz0, fz1]) D.box(0.1, 1.35, 0.1, 0x2b2e33, [x, 0.675, z]);
+  for (let z = fz0; z <= fz1 + 0.01; z += 2.4) for (const x of [fx0, fx1]) D.box(0.1, 1.35, 0.1, 0x2b2e33, [x, 0.675, z]);
+  // le portail reste fermé pour le jeu (mur invisible déjà en place)
+  D.box(3.6, 1.2, 0.06, 0x2b2e33, [gateX, 0.7, fz0 - 0.05]);
+  for (let k = 0; k < 12; k++) D.box(0.03, 1.1, 0.07, 0x3a3d42, [gateX - 1.65 + k * 0.3, 0.7, fz0 - 0.05]);
+  // allée pavée vers la porte d'entrée
+  B.box(gateX - 1.2, 0, fz0, gateX + 1.2, 0.03, Z0 - 1.4, [null, null, 'path', null, null, null]);
+  D.addBuilt(P.mailbox(), [gateX + 2.2, 0, fz0 + 0.5], 0);
+
+  const yardRects = [{ x0: X0 - 1.6, x1: X0 + W + 1.6, z0: Z0 - 1.6, z1: Z0 + Dp + 1.6 }, { x0: gateX - 1.4, x1: gateX + 1.4, z0: fz0, z1: Z0 }];
   const yardFree = (rect) => !yardRects.some(q => overlaps(q, rect)) && rect.x0 > fx0 + 0.8 && rect.x1 < fx1 - 0.8 && rect.z0 > fz0 + 0.8 && rect.z1 < fz1 - 0.8;
-  const yardPlace = (w, d, fn, tries = 30) => {
+  const yardPlace = (w, d, fn, tries = 40) => {
     for (let t = 0; t < tries; t++) {
       const x = r.range(fx0 + 1, fx1 - 1 - w), z = r.range(fz0 + 1, fz1 - 1 - d);
       const rect = { x0: x, x1: x + w, z0: z, z1: z + d };
       const pad = { x0: x - 1.2, x1: x + w + 1.2, z0: z - 1.2, z1: z + d + 1.2 };
       if (!yardFree(pad)) continue;
       yardRects.push(rect);
-      fn(rect);
+      fn(rect, x + w / 2, z + d / 2);
       return rect;
     }
     return null;
   };
-  const nTrees = Math.round((W + D) / 4);
-  for (let k = 0; k < nTrees; k++) yardPlace(0.8, 0.8, (rc) => {
-    const cx = (rc.x0 + rc.x1) / 2, cz = (rc.z0 + rc.z1) / 2;
-    extraMeshes.push(['tree', cx, cz, r.range(0.8, 1.3)]);
-    phys.add(cx - 0.25, 0, cz - 0.25, cx + 0.25, 3, cz + 0.25);
+  // massifs fleuris le long de la façade
+  for (const s of [-1, 1]) {
+    const x0 = s < 0 ? X0 + 0.5 : gateX + 1.8, x1 = s < 0 ? gateX - 1.8 : X0 + W - 0.5;
+    if (x1 - x0 < 1) continue;
+    B.box(x0, 0, Z0 - 2.4, x1, 0.12, Z0 - 1.6, [null, null, 'dirt', null, 'stone', 'stone']);
+    for (let x = x0 + 0.4; x < x1 - 0.3; x += 0.9) { const g = P.bush(r, 0.55, true); D.addBuilt(g, [x, 0.08, Z0 - 2.0], r() * 6); g.dispose(); }
+  }
+  const nTrees = Math.round((W + Dp) / 4);
+  for (let k = 0; k < nTrees; k++) yardPlace(0.8, 0.8, (rc, cx, cz) => {
+    const g = r() < 0.35 ? P.treePine(r, r.range(0.9, 1.2)) : P.treeBroad(r, r.range(0.9, 1.25));
+    D.addBuilt(g, [cx, 0, cz], r() * 6); g.dispose();
+    solid(cx - 0.25, 0, cz - 0.25, cx + 0.25, 3, cz + 0.25);
   });
-  const nHedges = Math.round((W + D) / 8);
+  const nHedges = Math.round((W + Dp) / 8);
   for (let k = 0; k < nHedges; k++) {
     const horiz = r() < 0.5, len = r.range(2.5, 4.5);
-    yardPlace(horiz ? len : 0.8, horiz ? 0.8 : len, (rc) => solid(rc.x0, 0, rc.z0, rc.x1, 1.15, rc.z1, 'hedge'));
+    yardPlace(horiz ? len : 0.8, horiz ? 0.8 : len, (rc) => { B.box(rc.x0, 0, rc.z0, rc.x1, 1.15, rc.z1, 'hedge'); solid(rc.x0, 0, rc.z0, rc.x1, 1.15, rc.z1); });
   }
-  yardPlace(1.9, 4.0, buildCar);
-  if (mapKey !== 'petite') yardPlace(4.0, 1.9, buildCar);
-  for (let k = 0; k < Math.round(nHedges * 0.8); k++) yardPlace(1, 1, (rc) => {
-    solid(rc.x0, 0, rc.z0, rc.x1, 1, rc.z1, 'crate');
-    B.box(rc.x0 - 0.01, 0.45, rc.z0 - 0.01, rc.x1 + 0.01, 0.55, rc.z1 + 0.01, 'crateDark');
+  yardPlace(1.9, 4.4, (rc, cx, cz) => { D.addBuilt(P.car(r.pick([0x2c3e50, 0xc0392b, 0xf1c40f, 0xbdc3c7])), [cx, 0, cz], 0); carPhys(cx, cz, false); });
+  if (mapKey !== 'petite') yardPlace(4.4, 1.9, (rc, cx, cz) => { D.addBuilt(P.car(r.pick([0x16a085, 0x8e44ad, 0x34495e])), [cx, 0, cz], Math.PI / 2); carPhys(cx, cz, true); });
+  // piscine (moyenne / grande)
+  if (mapKey !== 'petite') yardPlace(4.2, 2.6, (rc) => {
+    B.box(rc.x0, 0, rc.z0, rc.x1, 0.75, rc.z1, ['stone', 'stone', 'path', null, 'stone', 'stone']);
+    B.box(rc.x0 + 0.25, 0.75, rc.z0 + 0.25, rc.x1 - 0.25, 0.76, rc.z1 - 0.25, 'water');
+    solid(rc.x0, 0, rc.z0, rc.x1, 0.75, rc.z1);
+    const g = P.lounger(0x2a9d8f); D.addBuilt(g, [rc.x1 + 0.8, 0, (rc.z0 + rc.z1) / 2], Math.PI / 2); g.dispose();
   });
+  yardPlace(2.4, 2.4, (rc, cx, cz) => { D.addBuilt(P.gardenSet(), [cx, 0, cz], r() * 6); solid(cx - 0.55, 0, cz - 0.55, cx + 0.55, 0.76, cz + 0.55); });
+  yardPlace(0.8, 0.8, (rc, cx, cz) => { D.addBuilt(P.bbq(), [cx, 0, cz], 0); solid(cx - 0.3, 0, cz - 0.3, cx + 0.3, 1.0, cz + 0.3); });
+  for (let k = 0; k < Math.round(nHedges * 0.8); k++) yardPlace(1, 1, (rc, cx, cz) => { D.addBuilt(P.crate(0.95), [cx, 0, cz], r() * 0.4); solid(rc.x0, 0, rc.z0, rc.x1, 0.95, rc.z1); });
+  for (let k = 0; k < nHedges; k++) yardPlace(0.9, 0.9, (rc, cx, cz) => { const g = P.bush(r, 0.9, r() < 0.4); D.addBuilt(g, [cx, 0, cz], 0); g.dispose(); solid(cx - 0.35, 0, cz - 0.35, cx + 0.35, 0.8, cz + 0.35); });
 
-  B.build(group);
+  // ---------- paysage (décor seulement, au-delà de la clôture)
+  const road = { z0: fz0 - 12, z1: fz0 - 4 };
+  B.box(-FAR, 0, road.z0, FAR, 0.02, road.z1, [null, null, 'asphalt', null, null, null]);
+  B.box(-FAR, 0, road.z1, FAR, 0.14, fz0 - 1.2, [null, null, 'sidewalk', null, null, 'sidewalk']);
+  B.box(-FAR, 0, road.z0 - 2.8, FAR, 0.14, road.z0, [null, null, 'sidewalk', null, 'sidewalk', null]);
+  const roadMid = (road.z0 + road.z1) / 2;
+  for (let x = -150; x < 150; x += 6) D.box(3, 0.005, 0.15, 0xe8e8e8, [x, 0.025, roadMid]);
+  B.box(gateX - 1.4, 0, fz0 - 1.2, gateX + 1.4, 0.15, fz0, [null, null, 'path', null, null, null]);
+  for (let x = Math.floor(fx0 / 20) * 20 - 60; x < fx1 + 60; x += 20) {
+    const g = P.streetLamp(); D.addBuilt(g, [x, 0, road.z1 + 1.2], 0); g.dispose();
+    glow.box(0.24, 0.02, 0.45, 0xfff1c4, [x, 5.23, road.z1 + 0.1]);
+  }
+  // voitures garées
+  for (let k = 0; k < 4; k++) { const x = r.range(fx0 - 30, fx1 + 30); const g = P.car(r.pick([0xc0392b, 0x2c3e50, 0xecf0f1, 0x16a085, 0xf39c12])); D.addBuilt(g, [x, 0, road.z0 + 1.3], Math.PI / 2 * (r() < 0.5 ? 1 : -1)); g.dispose(); }
+
+  // maisons voisines (de l'autre côté de la route et derrière)
+  const neighbors = [];
+  for (let x = fx0 - 40; x < fx1 + 40; x += r.range(17, 22)) neighbors.push({ x, z: road.z0 - 13, face: 1 });
+  for (let x = fx0 - 10; x < fx1 + 10; x += r.range(18, 24)) neighbors.push({ x, z: fz1 + 16, face: -1 });
+  for (const n of neighbors) neighborHouse(n.x, n.z, n.face);
+
+  function neighborHouse(cx, cz, face) {
+    const w = r.range(9, 13), d = r.range(8, 10), h = r.range(3.0, 3.4) * (r() < 0.4 ? 2 : 1);
+    const wallK = r.pick(['siding0', 'siding1', 'siding2', 'render', 'brick']);
+    const roofK = r.pick(['roofRed', 'roofGrey']);
+    B.box(cx - w / 2, 0, cz - d / 2, cx + w / 2, h, cz + d / 2, wallK);
+    B.box(cx - w / 2 - 0.03, 0, cz - d / 2 - 0.03, cx + w / 2 + 0.03, 0.5, cz + d / 2 + 0.03, 'stone');
+    // toit
+    const rg = gableRoof(w, d, Math.min(3.5, d * 0.35), 0.5, true, 1.6);
+    const rmesh = new THREE.Mesh(rg, B.buckets.get(roofK).mat); rmesh.position.set(cx, h, cz); rmesh.castShadow = true; rmesh.receiveShadow = true; group.add(rmesh);
+    const re = new THREE.Mesh(gableEnds(w, d, Math.min(3.5, d * 0.35), 0.5, true), B.buckets.get('gable').mat); re.position.set(cx, h, cz); re.castShadow = true; group.add(re);
+    // façade : fenêtres, porte, garage
+    const fz = cz + face * (d / 2 + 0.02);
+    const floors = h > 4 ? 2 : 1;
+    const nW = Math.floor(w / 2.6);
+    for (let f = 0; f < floors; f++) for (let k = 0; k < nW; k++) {
+      const wx = cx - w / 2 + (k + 0.5) * w / nW;
+      if (f === 0 && k === Math.floor(nW / 2)) continue;
+      const lit = r() < 0.35;
+      const y = 1.0 + f * 3.1;
+      D.box(1.3, 1.3, 0.06, 0x2b2e33, [wx, y + 0.65, fz]);
+      (lit ? glow : D).box(1.15, 1.15, 0.07, lit ? 0xffd89a : 0x2a3b4c, [wx, y + 0.65, fz + face * 0.005]);
+      D.box(0.04, 1.15, 0.08, 0x2b2e33, [wx, y + 0.65, fz]);
+      D.box(1.5, 0.06, 0.2, 0xf1f0ec, [wx, y - 0.02, fz + face * 0.08]);
+      if (r() < 0.4) for (const s of [-1, 1]) D.box(0.5, 1.4, 0.05, r.pick([0x2e5f8a, 0x3d6b4f, 0x7a2e2e]), [wx + s * 0.95, y + 0.65, fz + face * 0.03]);
+    }
+    const doorX = cx - w / 2 + (Math.floor(nW / 2) + 0.5) * w / nW;
+    D.box(1.1, 2.2, 0.08, r.pick([0x7a2e2e, 0x2e5f8a, 0x1b1c1f, 0x6b4527]), [doorX, 1.1, fz]);
+    D.sphere(0.04, 0xc8a24a, [doorX + 0.38, 1.05, fz + face * 0.06], 1, 6);
+    glow.box(0.12, 0.2, 0.06, 0xffe2a8, [doorX + 0.85, 2.0, fz + face * 0.04]);
+    D.box(1.6, 0.15, 1.2, 0x9a9b9d, [doorX, 0.075, fz + face * 0.6]);
+    if (r() < 0.6) { const g = P.car(r.pick([0xecf0f1, 0x2c3e50, 0xc0392b])); D.addBuilt(g, [cx + w / 2 + 2, 0, cz + face * 1.5], 0); g.dispose(); }
+    for (let k = 0; k < 2; k++) { const g = P.bush(r, 0.8, true); D.addBuilt(g, [cx + r.range(-w / 2, w / 2), 0, fz + face * 1.4], 0); g.dispose(); }
+    // cheminée
+    B.box(cx + w * 0.25 - 0.35, h, cz - 0.35, cx + w * 0.25 + 0.35, h + 3.2, cz + 0.35, 'brick');
+  }
+
+  // ---------- assemblage
+  B.build(group, { roof: roofGroup });
+  const vcMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, metalness: 0.05 });
+  const dMesh = new THREE.Mesh(D.build(), vcMat); dMesh.castShadow = !(q.shadow <= 1024); dMesh.receiveShadow = true; group.add(dMesh);
+  const drMesh = new THREE.Mesh(DR.build(), vcMat); drMesh.castShadow = true; roofGroup.add(drMesh);
+  const glowMat = new THREE.MeshBasicMaterial({ vertexColors: true, color: new THREE.Color(4, 4, 4), toneMapped: false });
+  const gMesh = new THREE.Mesh(glow.build(), glowMat); group.add(gMesh);
   phys.build();
 
-  // ---------- objets décoratifs non-boîtes
-  const potM = new THREE.MeshStandardMaterial({ color: 0xb5563a, roughness: 0.8 });
-  const leafM = new THREE.MeshStandardMaterial({ color: 0x3e8e41, roughness: 0.9, flatShading: true });
-  const trunkM = new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.9 });
-  const treeM = new THREE.MeshStandardMaterial({ color: 0x2f7a32, roughness: 0.9, flatShading: true });
-  const lampM = new THREE.MeshStandardMaterial({ color: 0xfff2cc, emissive: 0xffe2a0, emissiveIntensity: 1.2 });
-  const plantGeo = new THREE.IcosahedronGeometry(0.32, 1);
-  const potGeo = new THREE.CylinderGeometry(0.2, 0.15, 0.42, 14);
-  const treeGeo = new THREE.IcosahedronGeometry(1.4, 1);
-  const trunkGeo = new THREE.CylinderGeometry(0.16, 0.24, 2.2, 10);
-  const lampGeo = new THREE.SphereGeometry(0.22, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2);
-  for (const [kind, x, z, s] of extraMeshes) {
-    if (kind === 'plant') {
-      const pot = new THREE.Mesh(potGeo, potM); pot.position.set(x, 0.21, z); pot.castShadow = true; group.add(pot);
-      const leaf = new THREE.Mesh(plantGeo, leafM); leaf.position.set(x, 0.72, z); leaf.scale.set(1, 1.3, 1); leaf.castShadow = true; group.add(leaf);
-    } else if (kind === 'tree') {
-      const tr = new THREE.Mesh(trunkGeo, trunkM); tr.position.set(x, 1.1 * s, z); tr.scale.setScalar(s); tr.castShadow = true; group.add(tr);
-      for (let k = 0; k < 3; k++) {
-        const l = new THREE.Mesh(treeGeo, treeM);
-        l.position.set(x + (k - 1) * 0.5 * s, (2.6 + (k % 2) * 0.7) * s, z + ((k * 7) % 3 - 1) * 0.4 * s);
-        l.scale.setScalar(s * (0.8 + (k % 2) * 0.3));
-        l.castShadow = true; group.add(l);
-      }
-    } else if (kind === 'lamp') {
-      const l = new THREE.Mesh(lampGeo, lampM); l.position.set(x, WALL_H - 0.05, z); l.rotation.x = Math.PI; group.add(l);
-    }
-  }
+  // forêt, collines et montagnes (instanciées, peu coûteuses)
+  const grassOk = (x, z) => !yardRects.some(q => x > q.x0 - 0.3 && x < q.x1 + 0.3 && z > q.z0 - 0.3 && z < q.z1 + 0.3);
+  scenery(group, mulberry32(seed ^ 0x5eed1234), bounds, road, q, grassOk); // graine séparée : le décor dépend de la qualité, pas le jeu
 
-  // ---------- grille de navigation pour les bots
+  // ---------- navigation des bots
   const nav = buildNav(phys, bounds);
 
   // ---------- points d'apparition et objets
   const freePoints = [];
   for (let gz = 1; gz < nav.h - 1; gz += 2) for (let gx = 1; gx < nav.w - 1; gx += 2) {
-    if (!nav.blocked[gz * nav.w + gx]) {
-      const p = nav.toWorld(gx, gz);
-      freePoints.push(p);
-    }
+    if (!nav.blocked[gz * nav.w + gx]) freePoints.push(nav.toWorld(gx, gz));
   }
-  const inHouse = (p) => p.x > X0 + 0.4 && p.x < X0 + W - 0.4 && p.z > Z0 + 0.4 && p.z < Z0 + D - 0.4;
+  const inHouse = (p) => p.x > X0 + 0.4 && p.x < X0 + W - 0.4 && p.z > Z0 + 0.4 && p.z < Z0 + Dp - 0.4;
   const items = [];
   let itemId = 1;
   const takenPts = [];
-  const farFrom = (p, list, d) => list.every(q => (q.x - p.x) ** 2 + (q.z - p.z) ** 2 > d * d);
+  const farFrom = (p, list, dd) => list.every(qq => (qq.x - p.x) ** 2 + (qq.z - p.z) ** 2 > dd * dd);
   const roomPoints = (room) => freePoints.filter(p => p.x > room.x0 + 0.6 && p.x < room.x1 - 0.6 && p.z > room.z0 + 0.6 && p.z < room.z1 - 0.6);
   for (const room of rooms) {
     const pts = roomPoints(room);
@@ -558,13 +715,11 @@ export function generateMap(mapKey, seed) {
       else items.push({ id: itemId++, kind: 'ammo', x: p.x, z: p.z });
     }
   }
-  const outside = freePoints.filter(p => !inHouse(p) && (p.x < X0 - 1.5 || p.x > X0 + W + 1.5 || p.z < Z0 - 1.5 || p.z > Z0 + D + 1.5));
+  const outside = freePoints.filter(p => !inHouse(p) && (p.x < X0 - 1.5 || p.x > X0 + W + 1.5 || p.z < Z0 - 1.5 || p.z > Z0 + Dp + 1.5));
   for (let k = 0; k < Math.round(rooms.length / 2) && outside.length; k++) {
     const p = outside.splice(Math.floor(r() * outside.length), 1)[0];
     items.push({ id: itemId++, kind: r() < 0.7 ? 'weapon' : 'med', weapon: randomWeaponKey(r), x: p.x, z: p.z });
   }
-
-  // points d'apparition éloignés les uns des autres
   const spawns = [];
   const cand = freePoints.slice();
   for (let t = 0; t < 400 && spawns.length < 12; t++) {
@@ -574,12 +729,94 @@ export function generateMap(mapKey, seed) {
   while (spawns.length < 12) spawns.push(cand[Math.floor(r() * cand.length)]);
 
   return {
-    key: mapKey, label: cfg.label, group, phys, nav, items, spawns, bounds, rooms,
-    house: { x0: X0, x1: X0 + W, z0: Z0, z1: Z0 + D },
-    wallsForMinimap: phys.boxes.filter(b => b.maxY > 2 && b.solid && b.bullet),
+    key: mapKey, label: cfg.label, group, roofGroup, phys, nav, items, spawns, bounds, rooms,
+    house: { x0: X0, x1: X0 + W, z0: Z0, z1: Z0 + Dp },
+    wallsForMinimap: phys.boxes.filter(b => b.maxY > 2 && b.maxY < WALL_H + 0.1 && b.solid && b.bullet),
     nextItemId: itemId + 1000,
     randomFreePoint: (rr = Math.random) => freePoints[Math.floor(rr() * freePoints.length)],
   };
+}
+
+// --------- paysage lointain : forêt instanciée, herbe, collines, montagnes, nuages
+function scenery(group, r, bounds, road, q, grassOk) {
+  const cx = (bounds.minX + bounds.maxX) / 2, cz = (bounds.minZ + bounds.maxZ) / 2;
+  const inner = Math.max(bounds.maxX - bounds.minX, bounds.maxZ - bounds.minZ) / 2 + 30;
+  const vcMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 });
+  const dummy = new THREE.Object3D();
+  // forêt
+  const kinds = [P.treeBroad(r, 1.2), P.treeBroad(r, 1.0), P.treePine(r, 1.3), P.treePine(r, 1.0)];
+  const per = Math.ceil(q.trees / kinds.length);
+  kinds.forEach((geo, ki) => {
+    const im = new THREE.InstancedMesh(geo, vcMat, per);
+    let n = 0;
+    for (let t = 0; t < per * 4 && n < per; t++) {
+      const a = r() * Math.PI * 2, d = inner + Math.pow(r(), 0.7) * 120;
+      const x = cx + Math.cos(a) * d, z = cz + Math.sin(a) * d;
+      if (z > road.z0 - 30 && z < road.z1 + 3) continue;             // pas sur la route ni les maisons d'en face
+      if (z > bounds.maxZ + 8 && z < bounds.maxZ + 26 && x > bounds.minX - 20 && x < bounds.maxX + 20) continue;
+      dummy.position.set(x, 0, z);
+      dummy.rotation.set(0, r() * 6.28, 0);
+      dummy.scale.setScalar(0.8 + r() * 0.7);
+      dummy.updateMatrix();
+      im.setMatrixAt(n++, dummy.matrix);
+    }
+    im.count = n;
+    im.castShadow = ki < 2;
+    im.receiveShadow = true;
+    group.add(im);
+  });
+  // collines (anneau ondulé) et montagnes
+  const hills = new THREE.RingGeometry(inner + 90, 420, 96, 6);
+  hills.rotateX(-Math.PI / 2);
+  const hp = hills.attributes.position, hc = new Float32Array(hp.count * 3);
+  const col = new THREE.Color();
+  for (let i = 0; i < hp.count; i++) {
+    const x = hp.getX(i), z = hp.getZ(i), d = Math.hypot(x, z);
+    const a = Math.atan2(z, x);
+    const k = Math.min(1, (d - inner - 90) / 120);
+    const y = k * (14 + Math.sin(a * 5 + 1.3) * 10 + Math.sin(a * 13) * 5 + Math.sin(a * 2.7 + d * 0.02) * 8);
+    hp.setY(i, Math.max(0, y) - 0.2);
+    col.setHSL(0.27 + Math.sin(a * 7) * 0.02, 0.45, 0.28 + k * 0.08);
+    hc[i * 3] = col.r; hc[i * 3 + 1] = col.g; hc[i * 3 + 2] = col.b;
+  }
+  hills.setAttribute('color', new THREE.BufferAttribute(hc, 3));
+  hills.computeVertexNormals();
+  const hm = new THREE.Mesh(hills, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true }));
+  hm.receiveShadow = true;
+  group.add(hm);
+  const mb = new ColorBuilder();
+  for (let k = 0; k < 18; k++) {
+    const a = (k / 18) * Math.PI * 2 + r() * 0.3, d = 520 + r() * 120;
+    const h = 90 + r() * 110, rad = 80 + r() * 70;
+    mb.add(new THREE.ConeGeometry(rad, h, 7, 1), 0x56657a, [Math.cos(a) * d, h / 2 - 5, Math.sin(a) * d], [0, r() * 3, 0]);
+    mb.add(new THREE.ConeGeometry(rad * 0.32, h * 0.32, 7, 1), 0xf2f5f8, [Math.cos(a) * d, h - h * 0.16 - 4.8, Math.sin(a) * d], [0, r() * 3, 0]);
+  }
+  const mm = new THREE.Mesh(mb.build(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true }));
+  group.add(mm);
+  // touffes d'herbe (plans croisés)
+  if (q.grass > 0) {
+    const blade = new THREE.PlaneGeometry(0.5, 0.45);
+    blade.translate(0, 0.22, 0);
+    const b2 = blade.clone().rotateY(Math.PI / 2);
+    const merged = new ColorBuilder();
+    merged.add(blade, 0xffffff); merged.add(b2, 0xffffff);
+    const tg = merged.build();
+    const gm = new THREE.MeshStandardMaterial({ map: T.grassBlade(), alphaTest: 0.45, side: THREE.DoubleSide, roughness: 1, vertexColors: true });
+    const im = new THREE.InstancedMesh(tg, gm, q.grass);
+    let n = 0;
+    for (let t = 0; t < q.grass * 3 && n < q.grass; t++) {
+      const x = r.range(bounds.minX + 0.3, bounds.maxX - 0.3), z = r.range(bounds.minZ + 0.3, bounds.maxZ - 0.3);
+      if (!grassOk(x, z)) continue;
+      dummy.position.set(x, 0, z);
+      dummy.rotation.set(0, r() * 3, 0);
+      dummy.scale.setScalar(0.35 + r() * 0.35);
+      dummy.updateMatrix();
+      im.setMatrixAt(n++, dummy.matrix);
+    }
+    im.count = n;
+    group.add(im);
+    group.userData.grass = im;
+  }
 }
 
 // --------- grille de navigation (A*)
@@ -620,7 +857,6 @@ function buildNav(phys, bounds) {
     const hfn = (i) => { const x = i % w, z = (i / w) | 0; const dx = Math.abs(x - tx), dz = Math.abs(z - tz); return Math.max(dx, dz) + 0.41 * Math.min(dx, dz); };
     let iter = 0;
     while (open.length && iter++ < maxIter) {
-      // tas binaire minimal
       const cur = heapPop(open)[1];
       if (cur === goal) break;
       if (closed.has(cur)) continue;
@@ -642,7 +878,6 @@ function buildNav(phys, bounds) {
     let c = goal;
     while (c !== undefined && c !== start) { path.push(toWorld(c % w, (c / w) | 0)); c = came.get(c); }
     path.reverse();
-    // simplification : ne garder qu'un point sur deux en ligne droite
     return path.filter((p, i) => i % 2 === 1 || i === path.length - 1);
   }
   return { w, h, cs, blocked, toWorld, toGrid, findPath, isFree: (x, z) => { const [gx, gz] = toGrid(x, z); return !blocked[gz * w + gx]; } };
@@ -657,9 +892,9 @@ function heapPop(h) {
   if (h.length) {
     h[0] = last; let i = 0;
     for (;;) {
-      const l = 2 * i + 1, r = l + 1; let m = i;
+      const l = 2 * i + 1, rr = l + 1; let m = i;
       if (l < h.length && h[l][0] < h[m][0]) m = l;
-      if (r < h.length && h[r][0] < h[m][0]) m = r;
+      if (rr < h.length && h[rr][0] < h[m][0]) m = rr;
       if (m === i) break;
       [h[m], h[i]] = [h[i], h[m]]; i = m;
     }

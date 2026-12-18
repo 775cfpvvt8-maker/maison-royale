@@ -1,6 +1,7 @@
 // Menus, salon multijoueur et boucle principale
 import * as THREE from 'three';
-import { Game } from './game.js';
+import { Game, QUALITY } from './game.js';
+import { setAnisotropy } from './textures.js';
 import { Hud } from './hud.js';
 import { Input } from './input.js';
 import { HostNet, ClientNet, makeCode, MAX_PLAYERS } from './net.js';
@@ -12,18 +13,28 @@ const canvas = $('game');
 const touch = isTouchDevice();
 
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: !touch, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(devicePixelRatio, touch ? 1.5 : 2));
-renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.05;
+renderer.toneMappingExposure = 1.0;
+setAnisotropy(Math.min(8, renderer.capabilities.getMaxAnisotropy()));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 
 const input = new Input(canvas);
 if (touch) input.setupTouch();
 const hud = new Hud();
 const game = new Game(renderer, hud, input);
+let quality = localStorage.getItem('mr_quality');
+if (!QUALITY[quality]) quality = touch ? 'moyen' : 'eleve';
+function applyQuality() {
+  game.q = QUALITY[quality];
+  renderer.setPixelRatio(Math.min(devicePixelRatio, game.q.pixel));
+  renderer.setSize(innerWidth, innerHeight);
+  localStorage.setItem('mr_quality', quality);
+  document.querySelectorAll('#qualSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === quality));
+}
+applyQuality();
+document.querySelectorAll('#qualSeg button').forEach(b => b.onclick = () => { quality = b.dataset.v; applyQuality(); });
 
 // ------------------------------------------------ réglages du menu
 const settings = {
@@ -271,6 +282,7 @@ function checkOrientation() {
 }
 addEventListener('resize', () => {
   renderer.setSize(innerWidth, innerHeight);
+  game.resize();
   checkOrientation();
 });
 $('rotate').onclick = () => { document.documentElement.requestFullscreen?.().catch(() => {}); screen.orientation?.lock?.('landscape').catch(() => {}); };

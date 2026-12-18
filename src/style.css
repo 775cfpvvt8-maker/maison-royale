@@ -122,4 +122,5 @@ body.touch #center-msg { font-size: 1.2em; top: 22%; }
   .field { font-size: .8em; gap: 4px; }
   input:not([type]) { padding: 8px 10px; }
   .seg button { padding: 7px 4px; }
+  .field:has(> .seg) { display: grid; grid-template-columns: 76px 1fr; align-items: center; }
 }
