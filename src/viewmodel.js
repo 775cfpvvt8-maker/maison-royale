@@ -3,7 +3,7 @@
 // mais ça reste plus près que les murs (rayon du joueur 0,35 m), donc l'arme ne rentre jamais dans un mur.
 import * as THREE from 'three';
 import { ColorBuilder } from './geo.js';
-import { weaponModel } from './weapons.js';
+import { weaponModel , WEAPONS} from './weapons.js';
 
 const S = 0.32;
 const SIGHT_Y = { pistol: 0.115, smg: 0.19, shotgun: 0.135, rifle: 0.205, sniper: 0.2 };
@@ -43,12 +43,15 @@ export class ViewModel {
     this.root.traverse(o => { o.castShadow = false; o.receiveShadow = false; o.frustumCulled = false; });
   }
 
-  setWeapon(key) {
+  setWeapon(key, rar = 0) {
     key = key || null;
-    if (key === this.key) return;
-    this.key = key;
+    const ck = key ? key + ':' + rar : null;
+    if (ck === this.ck) return;
+    this.ck = ck;
+    // this.key = silhouette de l'arme (pistol, smg, shotgun, rifle, sniper) pour la pose et la visée
+    this.key = key ? (WEAPONS[key]?.model || key) : null;
     if (this.weapon) this.gunHolder.remove(this.weapon);
-    this.weapon = key ? weaponModel(key) : null;
+    this.weapon = key ? weaponModel(key, rar) : null;
     if (this.weapon) {
       this.weapon.traverse(o => { o.castShadow = false; o.frustumCulled = false; });
       this.gunHolder.add(this.weapon);

@@ -1,5 +1,5 @@
 // Interface en jeu (vie, munitions, minicarte, messages)
-import { WEAPONS } from './weapons.js';
+import { WEAPONS, RARITIES } from './weapons.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -49,7 +49,7 @@ export class Hud {
   update(game, dt) {
     this.t -= dt;
     const me = game.me;
-    const scoped = game.input.aim && me.alive && me.weapon === 'sniper';
+    const scoped = game.input.aim && me.alive && !!WEAPONS[me.weapon]?.scope;
     $('scope').classList.toggle('on', scoped);
     $('autoTag').classList.toggle('on', game.input.autoFire && me.alive);
     $('crosshair').classList.toggle('locked', !!game.autoLock);
@@ -71,8 +71,9 @@ export class Hud {
       for (let i = 0; i < 2; i++) {
         const s = inv.slots[i];
         const el = $('slot' + i);
-        el.textContent = s ? WEAPONS[s.key].name : (i === 0 ? 'Vide' : 'Vide');
-        el.style.color = s ? '#' + WEAPONS[s.key].color.toString(16).padStart(6, '0') : '#888';
+        el.textContent = s ? WEAPONS[s.key].name : 'Vide';
+        el.style.color = s ? RARITIES[s.rar || 0].css : '#888';
+        el.style.boxShadow = s ? 'inset 0 -4px 0 ' + RARITIES[s.rar || 0].css : '';
         el.classList.toggle('on', i === inv.cur);
       }
     }
@@ -96,7 +97,7 @@ export class Hud {
     const hint = $('pickupHint'), tp = $('tPick');
     if (it && me.alive) {
       const crate = it.kind === 'crate';
-      const label = crate ? "Caisse d'armes" : it.kind === 'weapon' ? WEAPONS[it.weapon].name : it.kind === 'med' ? 'Trousse de soin' : 'Munitions';
+      const label = crate ? "Caisse d'armes" : it.kind === 'weapon' ? `${WEAPONS[it.weapon].name} (${RARITIES[it.rar || 0].name})` : it.kind === 'med' ? 'Trousse de soin' : 'Munitions';
       hint.style.display = game.input.touch ? 'none' : 'block';
       hint.textContent = crate ? `[E] Ouvrir : ${label}` : `[E] Ramasser : ${label}`;
       tp.textContent = (crate ? 'OUVRIR ' : 'RAMASSER ') + label.toUpperCase();

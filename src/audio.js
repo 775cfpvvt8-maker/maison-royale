@@ -99,5 +99,6 @@ export const sfx = {
   heal: () => { playBeep(520, 0.1, 0.2, 'sine'); setTimeout(() => playBeep(780, 0.15, 0.2, 'sine'), 100); },
   step: (v) => playShot('punch', 0.08 * v),
   glass: (v = 1) => playGlass(v),
+  rare: (r = 2) => { const n = r >= 3 ? [523, 659, 784, 1047, 1319] : [587, 740, 880, 1175]; n.forEach((f, i) => setTimeout(() => playBeep(f, 0.11, 0.22, 'triangle'), i * 75)); },
   crate: (v = 1) => { if (v < 0.03) return; playShot('punch', 0.5 * v); setTimeout(() => playBeep(240, 0.09, 0.18 * v, 'square'), 40); setTimeout(() => playBeep(360, 0.07, 0.12 * v, 'triangle'), 140); },
 };

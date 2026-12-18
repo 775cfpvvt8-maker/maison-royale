@@ -191,11 +191,12 @@ export class Character {
     this.deadT = 0;
   }
 
-  setWeapon(key) {
-    if (key === this.weaponKey) return;
-    this.weaponKey = key;
+  setWeapon(key, rar = 0) {
+    const ck = key ? key + ':' + rar : null;
+    if (ck === this.weaponKey) return;
+    this.weaponKey = ck;
     if (this.weaponMesh) this.gunHolder.remove(this.weaponMesh);
-    this.weaponMesh = key ? weaponModel(key) : null;
+    this.weaponMesh = key ? weaponModel(key, rar) : null;
     if (this.weaponMesh) this.gunHolder.add(this.weaponMesh);
   }
 

@@ -8,7 +8,6 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Physics, STEP } from './physics.js';
 import * as T from './textures.js';
 import * as P from './props.js';
-import { randomWeaponKey } from './weapons.js';
 
 export const MAPS = {
   petite:  { cols: 3, rows: 2, size: [6.5, 8], yard: 8,  items: [2, 3], label: 'Petite maison' },
@@ -785,8 +784,8 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
   const farFrom = (p, list, dd) => list.every(qq => (qq.x - p.x) ** 2 + (qq.z - p.z) ** 2 > dd * dd);
   const roomPoints = (room) => freePoints.filter(p => p.x > room.x0 + 0.6 && p.x < room.x1 - 0.6 && p.z > room.z0 + 0.6 && p.z < room.z1 - 0.6);
   for (const c of lootCrates) {
-    const w1 = randomWeaponKey(r); let w2 = randomWeaponKey(r); for (let t = 0; t < 6 && w2 === w1; t++) w2 = randomWeaponKey(r);
-    items.push({ id: itemId++, kind: 'crate', weapons: [w1, w2], x: c.x, z: c.z, rot: c.rot, fx: c.fx, fz: c.fz });
+    // le contenu est tiré au sort à l'ouverture (vrai hasard, pas lié à la carte)
+    items.push({ id: itemId++, kind: 'crate', x: c.x, z: c.z, rot: c.rot, fx: c.fx, fz: c.fz });
     takenPts.push({ x: c.x + c.fx * 0.9, z: c.z + c.fz * 0.9 });
   }
   for (const room of rooms) {

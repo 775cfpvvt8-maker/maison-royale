@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { generateMap } from './map.js';
 import { Character, nameTag } from './character.js';
-import { WEAPONS, FIST, pickupModel, randomWeaponKey } from './weapons.js';
+import { WEAPONS, FIST, RARITIES, pickupModel, wstats, wscore, rollWeapon } from './weapons.js';
 import { rayVsCharacter, PLAYER_HEIGHT } from './physics.js';
 import { playShot, sfx } from './audio.js';
 import { clamp, angleLerp, angleDiff, mulberry32 } from './util.js';
@@ -253,7 +253,7 @@ export class Game {
   spawnItem(data) { // hôte uniquement
     const it = { id: this.nextItemId++, ...data };
     this.addItem(it);
-    this.broadcast({ t: 'item', it: { id: it.id, kind: it.kind, weapon: it.weapon, mag: it.mag, reserve: it.reserve, x: it.x, z: it.z } });
+    this.broadcast({ t: 'item', it: { id: it.id, kind: it.kind, weapon: it.weapon, rar: it.rar, mag: it.mag, reserve: it.reserve, x: it.x, z: it.z } });
   }
 
   nearestItem(e, maxD = 1.7) {
@@ -276,16 +276,17 @@ export class Game {
     if (!e || !it || !e.alive) return;
     if ((it.x - e.x) ** 2 + (it.z - e.z) ** 2 > 3.5 * 3.5) return;
     if (it.kind === 'med') e.hp = Math.min(100, e.hp + 50);
-    const data = { kind: it.kind, weapon: it.weapon, mag: it.mag, reserve: it.reserve };
+    const data = { kind: it.kind, weapon: it.weapon, rar: it.rar, mag: it.mag, reserve: it.reserve };
     this.removeItem(itemId);
     this.broadcast({ t: 'take', id: itemId, by: entId, d: data });
     if (it.kind === 'crate') {
       // les deux armes sortent de la caisse, posées devant elle
       const fx = it.fx || 0, fz = it.fz || 0, sx = -fz, sz = fx;
-      (it.weapons || []).forEach((k, i) => {
-        const s = i ? 0.38 : -0.38;
-        this.spawnItem({ kind: 'weapon', weapon: k, x: it.x + fx * 0.78 + sx * s, z: it.z + fz * 0.78 + sz * s });
-      });
+      // tirage au sort au moment de l'ouverture : arme ET rareté au hasard
+      for (let i = 0; i < 2; i++) {
+        const roll = rollWeapon(), s = i ? 0.38 : -0.38;
+        this.spawnItem({ kind: 'weapon', weapon: roll.weapon, rar: roll.rar, x: it.x + fx * 0.78 + sx * s, z: it.z + fz * 0.78 + sz * s });
+      }
     }
     this.applyTake(entId, data);
   }
@@ -297,11 +298,13 @@ export class Game {
     if (!owner) return;
     const inv = e.inv;
     if (d.kind === 'weapon') {
-      const w = WEAPONS[d.weapon];
-      const slot = { key: d.weapon, mag: d.mag ?? w.mag, reserve: d.reserve ?? w.reserve };
+      const rar = d.rar || 0, w = wstats(d.weapon, rar);
+      const slot = { key: d.weapon, rar, mag: d.mag ?? w.mag, reserve: d.reserve ?? w.reserve };
       let idx = inv.slots.findIndex(s => !s);
       if (idx < 0) {
         idx = inv.cur;
+        // un bot remplace son arme la plus faible
+        if (e.isBot) idx = wscore(inv.slots[0].key, inv.slots[0].rar) <= wscore(inv.slots[1].key, inv.slots[1].rar) ? 0 : 1;
         const old = inv.slots[idx];
         this.dropWeapon(e, old);
       }
@@ -309,9 +312,9 @@ export class Game {
       inv.cur = idx;
       inv.reloadT = 0;
       inv.fireCd = 0.25;
-      if (e === this.me) { sfx.pickup(); this.hud.toast(`${w.name} ramassé`); }
+      if (e === this.me) { const R = RARITIES[rar]; if (rar >= 2) sfx.rare(rar); else sfx.pickup(); this.hud.toast(`${w.name} <b style="color:${R.css}">${R.name}</b> ramassé`); }
     } else if (d.kind === 'ammo') {
-      for (const s of inv.slots) if (s) s.reserve += WEAPONS[s.key].mag * 2;
+      for (const s of inv.slots) if (s) s.reserve += wstats(s.key, s.rar).mag * 2;
       if (e === this.me) { sfx.pickup(); this.hud.toast('Munitions +'); }
     } else if (d.kind === 'med') {
       if (e === this.me) { sfx.heal(); this.hud.toast('+50 PV'); }
@@ -324,14 +327,15 @@ export class Game {
   dropWeapon(e, slot) {
     if (!slot) return;
     const a = this.rng() * Math.PI * 2;
-    const data = { kind: 'weapon', weapon: slot.key, mag: slot.mag, reserve: slot.reserve, x: e.x + Math.cos(a) * 0.9, z: e.z + Math.sin(a) * 0.9 };
+    const data = { kind: 'weapon', weapon: slot.key, rar: slot.rar || 0, mag: slot.mag, reserve: slot.reserve, x: e.x + Math.cos(a) * 0.9, z: e.z + Math.sin(a) * 0.9 };
     if (this.isHost) this.spawnItem(data);
     else this.net.send({ t: 'drop', d: data });
   }
   syncWeaponVisual(e) {
     const s = e.inv.slots[e.inv.cur];
     e.weapon = s ? s.key : null;
-    e.char.setWeapon(e.weapon);
+    e.wr = s ? s.rar || 0 : 0;
+    e.char.setWeapon(e.weapon, e.wr);
   }
 
   // ---------------------------------------------------------------- réseau
@@ -345,9 +349,9 @@ export class Game {
       switch (m.t) {
         case 'st':
           if (!e.alive) break;
-          e.tx = m.x; e.ty = m.y; e.tz = m.z; e.tyaw = m.yaw; e.pitch = m.pitch; e.crouch = m.c; e.weapon = m.w;
+          e.tx = m.x; e.ty = m.y; e.tz = m.z; e.tyaw = m.yaw; e.pitch = m.pitch; e.crouch = m.c; e.weapon = m.w; e.wr = m.wr || 0;
           e.speed = m.s; e.moveAngle = m.ma; e.onGround = m.g; e.invKeys = m.inv;
-          e.char.setWeapon(m.w);
+          e.char.setWeapon(m.w, e.wr);
           break;
         case 'hit': this.applyDamage(from, m.target, m.dmg, m.head, m.w); break;
         case 'fx': this.showShotFx(from, m); this.broadcast({ ...m, from }); break;
@@ -394,7 +398,8 @@ export class Game {
       }
       e.tx = x; e.ty = y; e.tz = z; e.tyaw = yaw; e.pitch = pitch; e.hp = hp;
       e.alive = alive; e.crouch = crouch; e.speed = speed; e.moveAngle = ma; e.onGround = og;
-      if (w !== e.weapon) { e.weapon = w; e.char.setWeapon(w); }
+      const wr = s[14] || 0;
+      if (w !== e.weapon || wr !== e.wr) { e.weapon = w; e.wr = wr; e.char.setWeapon(w, wr); }
     }
     const z = m.z;
     Object.assign(this.zone, { cx: z[0], cz: z[1], r: z[2], left: z[3], shrinking: !!z[4], phase: z[5] });
@@ -403,7 +408,7 @@ export class Game {
 
   makeSnap() {
     const e = [];
-    for (const x of this.ents.values()) e.push([x.id, +x.x.toFixed(2), +x.y.toFixed(2), +x.z.toFixed(2), +x.yaw.toFixed(3), +x.pitch.toFixed(3), Math.round(x.hp), x.alive, x.crouch, x.weapon, +x.speed.toFixed(1), +x.moveAngle.toFixed(2), x.kills, x.onGround]);
+    for (const x of this.ents.values()) e.push([x.id, +x.x.toFixed(2), +x.y.toFixed(2), +x.z.toFixed(2), +x.yaw.toFixed(3), +x.pitch.toFixed(3), Math.round(x.hp), x.alive, x.crouch, x.weapon, +x.speed.toFixed(1), +x.moveAngle.toFixed(2), x.kills, x.onGround, x.wr || 0]);
     const z = this.zone;
     return { t: 'snap', e, z: [+z.cx.toFixed(2), +z.cz.toFixed(2), +z.r.toFixed(2), Math.ceil(z.left || 0), z.shrinking ? 1 : 0, z.phase], st: this.state };
   }
@@ -424,12 +429,12 @@ export class Game {
       t.hp = 0; t.alive = false;
       if (a && a !== t) a.kills++;
       const place = this.aliveCount() + 1;
-      const keys = t.isBot || t === this.me ? t.inv.slots.filter(Boolean).map(s => s.key) : (t.invKeys || []);
+      const keys = t.isBot || t === this.me ? t.inv.slots.filter(Boolean).map(s => [s.key, s.rar || 0]) : (t.invKeys || []).map(k => Array.isArray(k) ? k : [k, 0]);
       const kmsg = { t: 'kill', killer: attackerId, victim: targetId, w: weaponKey, place };
       this.broadcast(kmsg);
       this.onKill(kmsg);
       // butin
-      keys.forEach((k, i) => this.spawnItem({ kind: 'weapon', weapon: k, x: t.x + (i ? 0.7 : -0.7), z: t.z + 0.3 }));
+      keys.forEach(([k, rr], i) => this.spawnItem({ kind: 'weapon', weapon: k, rar: rr, x: t.x + (i ? 0.7 : -0.7), z: t.z + 0.3 }));
       this.spawnItem({ kind: 'med', x: t.x, z: t.z - 0.6 });
       if (t.isBot || t === this.me) t.inv.slots = [null, null];
       this.checkEnd();
@@ -491,7 +496,7 @@ export class Game {
   fire(e, origin, dir, minT = 0) {
     const inv = e.inv;
     const slot = inv.slots[inv.cur];
-    const w = slot ? WEAPONS[slot.key] : FIST;
+    const w = slot ? wstats(slot.key, slot.rar) : FIST;
     if (inv.fireCd > 0 || inv.reloadT > 0) return false;
     if (slot && slot.mag <= 0) {
       if (e === this.me) sfx.empty();
@@ -651,7 +656,7 @@ export class Game {
   startReload(e) {
     const inv = e.inv, slot = inv.slots[inv.cur];
     if (!slot || inv.reloadT > 0) return;
-    const w = WEAPONS[slot.key];
+    const w = wstats(slot.key, slot.rar);
     if (slot.mag >= w.mag || slot.reserve <= 0) return;
     inv.reloadT = w.reload;
     if (e === this.me) sfx.reload();
@@ -666,7 +671,7 @@ export class Game {
   showShotFx(fromId, m, silent, localStart = null) {
     const e = this.ents.get(fromId);
     if (e && e !== this.me) e.char.recoil = 1;
-    if (!silent) playShot(WEAPONS[m.w]?.sound || 'pistol', e ? this.volAt(e) : 0.5);
+    if (!silent) playShot(WEAPONS[m.w]?.sound || 'pistol', (e ? this.volAt(e) : 0.5) * (WEAPONS[m.w]?.quiet ? 0.35 : 1));
     const s = localStart || new THREE.Vector3(...m.s), en = new THREE.Vector3(...m.e);
     // traçante
     const len = s.distanceTo(en);
@@ -740,7 +745,7 @@ export class Game {
     const me = this.me;
     const look = inp.readLook();
     if (me.alive) {
-      const zoomK = this.input.aim && me.weapon === 'sniper' ? 0.3 : this.input.aim ? 0.7 : 1;
+      const zoomK = this.input.aim && WEAPONS[me.weapon]?.scope ? WEAPONS[me.weapon].zoom : this.input.aim ? 0.7 : 1;
       me.yaw -= look.dx * zoomK;
       me.pitch = clamp(me.pitch - look.dy * zoomK, -1.25, 1.2);
       if (this.recoilKick) { me.pitch = Math.min(1.2, me.pitch + this.recoilKick); this.recoilKick = 0; }
@@ -777,7 +782,7 @@ export class Game {
       this.sendT -= dt;
       if (this.sendT <= 0 && me.alive) {
         this.sendT = SEND_RATE;
-        this.net.send({ t: 'st', x: +me.x.toFixed(2), y: +me.y.toFixed(2), z: +me.z.toFixed(2), yaw: +me.yaw.toFixed(3), pitch: +me.pitch.toFixed(3), c: me.crouch, w: me.weapon, s: +me.speed.toFixed(1), ma: +me.moveAngle.toFixed(2), g: me.onGround, inv: me.inv.slots.filter(Boolean).map(s => s.key) });
+        this.net.send({ t: 'st', x: +me.x.toFixed(2), y: +me.y.toFixed(2), z: +me.z.toFixed(2), yaw: +me.yaw.toFixed(3), pitch: +me.pitch.toFixed(3), c: me.crouch, w: me.weapon, s: +me.speed.toFixed(1), ma: +me.moveAngle.toFixed(2), g: me.onGround, wr: me.wr || 0, inv: me.inv.slots.filter(Boolean).map(s => [s.key, s.rar || 0]) });
       }
     }
 
@@ -791,11 +796,11 @@ export class Game {
     }
     if (this.vm) {
       const inv = me.inv, slot = inv.slots[inv.cur];
-      this.vm.setWeapon(me.weapon);
-      const scopedIn = this.input.aim && me.weapon === 'sniper' && this.vm.ads > 0.85;
+      this.vm.setWeapon(me.weapon, me.wr || 0);
+      const scopedIn = this.input.aim && WEAPONS[me.weapon]?.scope && this.vm.ads > 0.85;
       this.vm.update(dt, {
         aim: this.input.aim, speed: me.speed, onGround: me.onGround, crouch: me.crouch, sprint: this.input.sprint,
-        reload: inv.reloadT > 0 && slot ? 1 - inv.reloadT / WEAPONS[slot.key].reload : -1,
+        reload: inv.reloadT > 0 && slot ? 1 - inv.reloadT / wstats(slot.key, slot.rar).reload : -1,
         yaw: me.yaw, pitch: me.pitch, visible: me.alive && !scopedIn,
       });
     }
@@ -850,7 +855,7 @@ export class Game {
       if (inv.reloadT <= 0) {
         inv.reloadT = 0;
         const s = inv.slots[inv.cur];
-        if (s) { const need = WEAPONS[s.key].mag - s.mag, take = Math.min(need, s.reserve); s.mag += take; s.reserve -= take; }
+        if (s) { const need = wstats(s.key, s.rar).mag - s.mag, take = Math.min(need, s.reserve); s.mag += take; s.reserve -= take; }
       }
     }
 
@@ -869,12 +874,12 @@ export class Game {
 
     // tir (manuel, ou automatique quand le viseur est sur un ennemi)
     const curSlot = inv.slots[inv.cur];
-    const curW = curSlot ? WEAPONS[curSlot.key] : FIST;
+    const curW = curSlot ? wstats(curSlot.key, curSlot.rar) : FIST;
     this.autoLock = inp.autoFire && canAct && me.alive ? this.enemyUnderCrosshair(me, curW) : null;
     const autoShoot = !!this.autoLock && inv.reloadT <= 0;
     if ((inp.fire || autoShoot) && canAct) {
       const slot = inv.slots[inv.cur];
-      const w = slot ? WEAPONS[slot.key] : FIST;
+      const w = slot ? wstats(slot.key, slot.rar) : FIST;
       if (w.auto || !this.fireLatch || autoShoot) {
         const dir = new THREE.Vector3();
         this.camera.getWorldDirection(dir);
@@ -889,7 +894,7 @@ export class Game {
     this.nearItem = near;
     if (near && canAct) {
       const slotEmpty = inv.slots.some(s => !s);
-      const auto = (near.kind === 'crate' && (slotEmpty || inv.slots.every(sl => !sl || sl.key === 'pistol'))) || (near.kind === 'weapon' && slotEmpty && !inv.slots.some(s => s && s.key === near.weapon)) || near.kind === 'ammo' && inv.slots.some(Boolean) || (near.kind === 'med' && me.hp < 100);
+      const auto = (near.kind === 'crate' && (slotEmpty || inv.slots.every(sl => !sl || WEAPONS[sl.key].type === 'pistol'))) || (near.kind === 'weapon' && slotEmpty && !inv.slots.some(s => s && s.key === near.weapon)) || near.kind === 'ammo' && inv.slots.some(Boolean) || (near.kind === 'med' && me.hp < 100);
       if (auto && (near.x - me.x) ** 2 + (near.z - me.z) ** 2 < (near.kind === 'crate' ? 1.25 * 1.25 : 1.1)) this.requestPickup(me, near);
       else if (inp.consume('pick')) this.requestPickup(me, near);
     } else inp.consume('pick');
@@ -920,9 +925,9 @@ export class Game {
       if (s && s.alive) target = s; else if (this.state === 'play') { this.nextSpectate(); }
       yaw = this.specYaw ?? me.yaw; pitch = this.specPitch ?? -0.3;
     }
-    const scoped = this.input.aim && me.alive && me.weapon === 'sniper';
+    const scoped = this.input.aim && me.alive && !!WEAPONS[me.weapon]?.scope;
     const aiming = this.input.aim && me.alive;
-    const wantFov = scoped ? 18 : aiming ? 55 : 72;
+    const wantFov = scoped ? WEAPONS[me.weapon].fov : aiming ? 55 : 72;
     this.camera.fov += (wantFov - this.camera.fov) * Math.min(1, dt * 14);
     this.camera.aspect = innerWidth / innerHeight;
     this.camera.updateProjectionMatrix();
@@ -1008,7 +1013,7 @@ export class Game {
     inv.fireCd = Math.max(0, inv.fireCd - dt);
     if (inv.reloadT > 0) {
       inv.reloadT -= dt;
-      if (inv.reloadT <= 0) { inv.reloadT = 0; const s = inv.slots[inv.cur]; if (s) { const take = Math.min(WEAPONS[s.key].mag - s.mag, s.reserve); s.mag += take; s.reserve -= take; } }
+      if (inv.reloadT <= 0) { inv.reloadT = 0; const s = inv.slots[inv.cur]; if (s) { const take = Math.min(wstats(s.key, s.rar).mag - s.mag, s.reserve); s.mag += take; s.reserve -= take; } }
     }
     const slot = inv.slots[inv.cur];
     const armed = !!slot;
@@ -1059,7 +1064,7 @@ export class Game {
       wantFace = tgt;
       B.reactT -= dt;
       if (!needWeapon) {
-        const w = WEAPONS[slot.key];
+        const w = wstats(slot.key, slot.rar);
         const ideal = w.pellets > 1 ? 4 : w.scope ? 18 : 9;
         if (!goal && d > ideal * 1.6) goal = { x: tgt.x, z: tgt.z };
         B.strafeT -= dt;
@@ -1100,7 +1105,8 @@ export class Game {
       // chercher un objet utile
       let best = null, bd = needWeapon ? 40 : 14;
       for (const it of this.items.values()) {
-        const useful = (it.kind === 'crate' && (needWeapon || inv.slots.some(s => !s) || inv.slots.every(s => !s || s.key === 'pistol'))) || (it.kind === 'weapon' && (needWeapon || (inv.slots.some(s => !s) && !inv.slots.some(s => s && s.key === it.weapon)) || (it.weapon === 'rifle' || it.weapon === 'shotgun') && inv.slots.every(s => s && s.key === 'pistol'))) || (it.kind === 'med' && e.hp < 70) || (it.kind === 'ammo' && armed && slot.reserve < WEAPONS[slot.key].mag);
+        const worst = inv.slots.some(s => !s) ? 0 : Math.min(...inv.slots.map(s => wscore(s.key, s.rar)));
+        const useful = (it.kind === 'crate' && (needWeapon || inv.slots.some(s => !s) || worst < wscore('rifle', 1))) || (it.kind === 'weapon' && (needWeapon || (inv.slots.some(s => !s) && !inv.slots.some(s => s && s.key === it.weapon && (s.rar || 0) >= (it.rar || 0))) || wscore(it.weapon, it.rar || 0) > worst * 1.25)) || (it.kind === 'med' && e.hp < 70) || (it.kind === 'ammo' && armed && slot.reserve < wstats(slot.key, slot.rar).mag);
         if (!useful) continue;
         const d = Math.hypot((it.ax ?? it.x) - e.x, (it.az ?? it.z) - e.z);
         if (d < bd && Math.hypot(it.x - z.cx, it.z - z.cz) < z.r) { bd = d; best = it; }

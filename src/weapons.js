@@ -1,37 +1,135 @@
 // Définition des armes + modèles 3D procéduraux
 import * as THREE from 'three';
 
-export const WEAPONS = {
-  pistol:  { name: 'Pistolet',        dmg: 20, rate: 0.28, mag: 12, reserve: 48, spread: 0.012, range: 70,  reload: 1.2, auto: false, pellets: 1, rarity: 3, color: 0x9aa0a8, sound: 'pistol' },
-  smg:     { name: 'Mitraillette',    dmg: 12, rate: 0.075, mag: 30, reserve: 90, spread: 0.04, range: 45,  reload: 1.7, auto: true,  pellets: 1, rarity: 3, color: 0x4a90e2, sound: 'smg' },
-  shotgun: { name: 'Fusil à pompe',   dmg: 13, rate: 0.85, mag: 6,  reserve: 24, spread: 0.09, range: 22,  reload: 2.3, auto: false, pellets: 8, rarity: 2, color: 0x2ecc71, sound: 'shotgun' },
-  rifle:   { name: "Fusil d'assaut",  dmg: 17, rate: 0.115, mag: 30, reserve: 90, spread: 0.022, range: 90, reload: 2.0, auto: true,  pellets: 1, rarity: 2, color: 0xa855f7, sound: 'rifle' },
-  sniper:  { name: 'Sniper',          dmg: 85, rate: 1.3, mag: 5,  reserve: 15, spread: 0.002, range: 160, reload: 2.6, auto: false, pellets: 1, rarity: 1, color: 0xf5b800, sound: 'sniper', scope: true },
+// ------------------------------------------------------------------ raretés
+// Commune < Rare < Légendaire < Mythique : chaque palier améliore toutes les caractéristiques
+export const RARITIES = [
+  { name: 'Commune',    color: 0xa4abb3, css: '#b8bfc7', dmg: 1.0,  rate: 1.0,  spread: 1.0,  reload: 1.0,  mag: 1.0,  range: 1.0 },
+  { name: 'Rare',       color: 0x2f86ff, css: '#4d9bff', dmg: 1.12, rate: 0.94, spread: 0.85, reload: 0.92, mag: 1.1,  range: 1.06 },
+  { name: 'Légendaire', color: 0xffa51f, css: '#ffb23d', dmg: 1.25, rate: 0.88, spread: 0.7,  reload: 0.83, mag: 1.22, range: 1.12 },
+  { name: 'Mythique',   color: 0xff2d75, css: '#ff4d8d', dmg: 1.4,  rate: 0.82, spread: 0.5,  reload: 0.72, mag: 1.4,  range: 1.2 },
+];
+export const RARITY_ODDS = [0.55, 0.28, 0.13, 0.04];
+
+// ------------------------------------------------------------------ catalogue
+// type : comportement de base ; model : silhouette 3D utilisée ; body : teinte de la carcasse ; len : longueur relative
+const BASE = {
+  pistol:  { model: 'pistol',  dmg: 20, rate: 0.28,  mag: 12, reserve: 48,  spread: 0.012, range: 70,  reload: 1.2, auto: false, pellets: 1, sound: 'pistol' },
+  smg:     { model: 'smg',     dmg: 12, rate: 0.075, mag: 30, reserve: 90,  spread: 0.04,  range: 45,  reload: 1.7, auto: true,  pellets: 1, sound: 'smg' },
+  shotgun: { model: 'shotgun', dmg: 13, rate: 0.85,  mag: 6,  reserve: 24,  spread: 0.09,  range: 22,  reload: 2.3, auto: false, pellets: 8, sound: 'shotgun' },
+  rifle:   { model: 'rifle',   dmg: 17, rate: 0.115, mag: 30, reserve: 90,  spread: 0.022, range: 90,  reload: 2.0, auto: true,  pellets: 1, sound: 'rifle' },
+  lmg:     { model: 'rifle',   dmg: 16, rate: 0.09,  mag: 75, reserve: 150, spread: 0.04,  range: 85,  reload: 3.6, auto: true,  pellets: 1, sound: 'rifle', drum: true, bipod: true },
+  sniper:  { model: 'sniper',  dmg: 85, rate: 1.3,   mag: 5,  reserve: 15,  spread: 0.002, range: 160, reload: 2.6, auto: false, pellets: 1, sound: 'sniper', scope: true, zoom: 0.3, fov: 18 },
 };
+const BLACK = 0x1c1e21, DESERT = 0xb39467, OLIVE = 0x4a5530, WHITE = 0xd9dde1, WOOD = 0x6b4226, STEEL = 0x8a9099, NAVY = 0x283a57, RED = 0x7a1f22;
+const DEFS = [
+  // pistolets
+  ['pistol',    'Pistolet',              'pistol',  {}],
+  ['compact',   'Compact 9mm',           'pistol',  { dmg: 16, rate: 0.2, mag: 15, reserve: 60, body: BLACK, len: 0.85 }],
+  ['deagle',    'Aigle du désert',       'pistol',  { dmg: 42, rate: 0.5, mag: 7, reserve: 28, spread: 0.016, sound: 'sniper', body: DESERT, len: 1.3 }],
+  ['revolver',  'Revolver',              'pistol',  { dmg: 48, rate: 0.62, mag: 6, reserve: 24, reload: 2.1, body: STEEL, len: 1.35, cyl: true }],
+  ['silencer',  'Pistolet silencieux',   'pistol',  { dmg: 22, rate: 0.3, quiet: true, body: BLACK, sup: true }],
+  ['machpistol','Pistolet mitrailleur',  'pistol',  { dmg: 10, rate: 0.065, mag: 20, reserve: 80, spread: 0.04, range: 50, auto: true, sound: 'smg', body: NAVY }],
+  ['blaster',   'Blaster',               'pistol',  { dmg: 27, rate: 0.3, mag: 10, reserve: 40, spread: 0.004, range: 90, body: WHITE, len: 1.1 }],
+  // mitraillettes
+  ['smg',       'Mitraillette',          'smg',     {}],
+  ['uzi',       'Micro-Uzi',             'smg',     { dmg: 10, rate: 0.055, mag: 32, reserve: 96, spread: 0.05, range: 35, body: BLACK, len: 0.8 }],
+  ['vector',    'Vecteur',               'smg',     { dmg: 9, rate: 0.05, mag: 25, reserve: 100, spread: 0.034, range: 40, body: WHITE }],
+  ['p90',       'P-90 Bullpup',          'smg',     { dmg: 12, rate: 0.065, mag: 50, reserve: 100, reload: 2.2, body: OLIVE, len: 0.95 }],
+  ['tacsmg',    'SMG tactique',          'smg',     { dmg: 13, rate: 0.08, spread: 0.028, range: 55, quiet: true, body: BLACK, sup: true }],
+  ['heavysmg',  'Mitraillette lourde',   'smg',     { dmg: 16, rate: 0.1, mag: 35, reserve: 105, body: RED, len: 1.25 }],
+  // fusils à pompe
+  ['shotgun',   'Fusil à pompe',         'shotgun', {}],
+  ['doublebarrel','Double canon',        'shotgun', { dmg: 16, rate: 0.35, mag: 2, reserve: 20, reload: 2.0, pellets: 9, spread: 0.11, body: WOOD, len: 0.9 }],
+  ['tacshotgun','Pompe tactique',        'shotgun', { dmg: 12, rate: 0.6, mag: 8, reserve: 32, spread: 0.075, body: BLACK }],
+  ['autoshotgun','Fusil automatique',    'shotgun', { dmg: 10, rate: 0.25, mag: 10, reserve: 30, auto: true, spread: 0.1, body: OLIVE, drum: true }],
+  ['sawedoff',  'Canon scié',            'shotgun', { dmg: 15, rate: 0.75, mag: 4, reserve: 24, pellets: 10, spread: 0.14, range: 14, body: WOOD, len: 0.7 }],
+  ['slug',      'Fusil à balle unique',  'shotgun', { dmg: 62, pellets: 1, spread: 0.01, range: 60, rate: 0.9, body: NAVY, len: 1.1 }],
+  // fusils d'assaut
+  ['rifle',     "Fusil d'assaut",        'rifle',   {}],
+  ['ak',        'AK Tempête',            'rifle',   { dmg: 20, rate: 0.13, spread: 0.03, body: WOOD }],
+  ['m4',        'Carabine M4',           'rifle',   { dmg: 16, rate: 0.1, spread: 0.018, body: BLACK, len: 0.92 }],
+  ['burst',     'Fusil de précision auto','rifle',  { dmg: 19, rate: 0.16, spread: 0.014, body: DESERT }],
+  ['stealthar', 'Fusil furtif',          'rifle',   { dmg: 17, spread: 0.02, quiet: true, body: BLACK, sup: true }],
+  ['bullpup',   'Fusil bullpup',         'rifle',   { dmg: 18, rate: 0.105, mag: 35, reserve: 105, body: OLIVE, len: 0.88 }],
+  ['battle',    'Fusil de combat',       'rifle',   { dmg: 24, rate: 0.17, mag: 20, reserve: 80, range: 110, body: STEEL, len: 1.15 }],
+  ['marksman',  'Fusil lourd à lunette', 'rifle',   { dmg: 30, rate: 0.26, mag: 20, reserve: 60, auto: false, spread: 0.008, range: 125, body: NAVY, len: 1.1, scope: true, zoom: 0.5, fov: 34 }],
+  // mitrailleuses
+  ['lmg',       'Mitrailleuse',          'lmg',     {}],
+  ['minigun',   'Minigun',               'lmg',     { dmg: 9, rate: 0.05, mag: 120, reserve: 240, reload: 4.5, spread: 0.075, body: 0x3a3a3a, len: 1.05 }],
+  ['lightmg',   'Mitrailleuse légère',   'lmg',     { dmg: 18, rate: 0.11, mag: 50, reserve: 100, reload: 3.0, body: DESERT, bipod: false }],
+  // tireurs d'élite
+  ['sniper',    'Sniper',                'sniper',  {}],
+  ['heavysniper','Sniper lourd',         'sniper',  { dmg: 120, rate: 1.8, mag: 4, reserve: 12, reload: 3.2, body: BLACK, len: 1.15 }],
+  ['dmr',       'Fusil de précision',    'sniper',  { dmg: 45, rate: 0.4, mag: 10, reserve: 30, reload: 2.2, spread: 0.004, range: 130, body: OLIVE, len: 0.85, zoom: 0.45, fov: 28 }],
+  ['semisniper','Sniper semi-auto',      'sniper',  { dmg: 60, rate: 0.65, mag: 8, reserve: 24, reload: 2.5, body: STEEL }],
+  ['silentsniper','Sniper silencieux',   'sniper',  { dmg: 75, quiet: true, body: DESERT, sup: true }],
+  ['hunting',   'Fusil de chasse',       'sniper',  { dmg: 65, rate: 1.0, mag: 5, reserve: 20, body: WOOD, len: 0.95, zoom: 0.4, fov: 26 }],
+  ['railgun',   'Railgun',               'sniper',  { dmg: 150, rate: 2.2, mag: 3, reserve: 9, reload: 3.5, spread: 0, range: 200, body: WHITE, len: 1.1 }],
+];
+export const WEAPONS = {};
+for (const [key, name, type, o] of DEFS) WEAPONS[key] = { ...BASE[type], type, name, ...o };
 export const FIST = { name: 'Poings', dmg: 18, rate: 0.45, mag: Infinity, range: 1.9, melee: true, spread: 0 };
 export const WEAPON_KEYS = Object.keys(WEAPONS);
 
-export function randomWeaponKey(r) {
-  const pool = [];
-  for (const k of WEAPON_KEYS) for (let i = 0; i < WEAPONS[k].rarity; i++) pool.push(k);
-  return pool[Math.floor(r() * pool.length)];
+// caractéristiques réelles d'une arme selon sa rareté
+const statCache = new Map();
+export function wstats(key, rar = 0) {
+  const ck = key + ':' + rar;
+  let st = statCache.get(ck);
+  if (st) return st;
+  const b = WEAPONS[key], R = RARITIES[rar] || RARITIES[0];
+  st = {
+    ...b, rar,
+    dmg: b.dmg * R.dmg, rate: b.rate * R.rate, spread: b.spread * R.spread, reload: b.reload * R.reload, range: b.range * R.range,
+    mag: Math.max(b.mag, Math.round(b.mag * R.mag)), reserve: Math.max(b.reserve, Math.round(b.reserve * R.mag)),
+  };
+  statCache.set(ck, st);
+  return st;
 }
+// puissance approximative (pour les bots)
+export function wscore(key, rar = 0) {
+  const w = wstats(key, rar);
+  return Math.sqrt(w.dmg * w.pellets / w.rate) * Math.pow(w.range, 0.3);
+}
+
+// vrai hasard (indépendant de la carte) : crypto si disponible
+function rand() {
+  if (globalThis.crypto?.getRandomValues) { const a = new Uint32Array(1); crypto.getRandomValues(a); return a[0] / 4294967296; }
+  return Math.random();
+}
+export function rollRarity() {
+  let x = rand();
+  for (let i = 0; i < RARITY_ODDS.length; i++) { if (x < RARITY_ODDS[i]) return i; x -= RARITY_ODDS[i]; }
+  return 0;
+}
+export function rollWeapon() {
+  return { weapon: WEAPON_KEYS[Math.floor(rand() * WEAPON_KEYS.length)], rar: rollRarity() };
+}
+export function randomWeaponKey(r) { return WEAPON_KEYS[Math.floor(r() * WEAPON_KEYS.length)]; }
 
 // ------------------------------------------------------------------ modèles 3D détaillés
 // Le canon pointe vers -Z, la poignée est à l'origine. Un seul maillage par arme (couleurs par sommet).
 import { ColorBuilder, roundedBox } from './geo.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 let wMat = null;
 const wMatGet = () => wMat || (wMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.55 }));
 const geoCache = {};
 const MUZZLE_Z = { pistol: -0.25, smg: -0.44, shotgun: -0.7, rifle: -0.74, sniper: -1.04 };
 
-function buildWeaponGeo(key) {
+const BARREL_Y = { pistol: 0.075, smg: 0.055, shotgun: 0.085, rifle: 0.07, sniper: 0.07 };
+const MAG_POS = { pistol: [0, -0.03, 0.0], smg: [0, -0.07, -0.13], shotgun: [0, -0.03, -0.12], rifle: [0, -0.09, -0.17], sniper: [0, -0.04, -0.1] };
+export const muzzleZ = (key) => { const W = WEAPONS[key]; return (MUZZLE_Z[W.model] ?? -0.3) * (W.len || 1) - (W.sup ? 0.13 : 0); };
+
+function buildWeaponGeo(key, rar = 0) {
+  const W = WEAPONS[key];
+  const model = W.model;
   const b = new ColorBuilder();
-  const dark = 0x1f2226, mid = 0x34383e, steel = 0x7d838c, acc = WEAPONS[key]?.color ?? 0x888888, wood = 0x6b4226, rub = 0x141414, red = 0xff3030;
+  const dark = 0x1f2226, mid = W.body ?? 0x34383e, steel = 0x7d838c, acc = (RARITIES[rar] || RARITIES[0]).color, wood = W.body === 0x6b4226 ? 0x5a3520 : 0x6b4226, rub = 0x141414, red = 0xff3030;
   const RX = [Math.PI / 2, 0, 0];
   const rb = (w, h, d, c, pos, rot, r = 0.008) => b.add(roundedBox(w, h, d, r), c, pos, rot);
-  switch (key) {
+  switch (model) {
     case 'pistol':
       rb(0.045, 0.05, 0.2, mid, [0, 0.075, -0.07]);            // culasse
       for (let i = 0; i < 5; i++) b.box(0.047, 0.035, 0.005, dark, [0, 0.08, 0.0 - i * 0.012]); // stries
@@ -100,17 +198,36 @@ function buildWeaponGeo(key) {
       for (const x of [-0.02, 0.02]) b.box(0.008, 0.008, 0.22, dark, [x, 0.01, -0.5]);
       break;
   }
-  return b.build();
+  const base = b.build();
+  const L = W.len || 1;
+  if (L !== 1) base.scale(1, 1, L);
+  // accessoires propres à chaque arme
+  const x = new ColorBuilder();
+  const by = BARREL_Y[model], mz = (MUZZLE_Z[model] ?? -0.3) * L;
+  if (W.sup) { x.cyl(0.024, 0.024, 0.15, rub, [0, by, mz - 0.07], RX, 12); x.cyl(0.025, 0.025, 0.01, acc, [0, by, mz - 0.01], RX, 12); }
+  if (W.cyl) { x.cyl(0.032, 0.032, 0.05, steel, [0, 0.06, -0.035], RX, 6); for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2; x.cyl(0.006, 0.006, 0.052, dark, [Math.cos(a) * 0.022, 0.06 + Math.sin(a) * 0.022, -0.035], RX, 5); } }
+  if (W.drum) { const mp = MAG_POS[model]; x.cyl(0.075, 0.075, 0.07, dark, [mp[0], mp[1] - 0.02, mp[2] * L], [0, 0, Math.PI / 2], 16); x.cyl(0.05, 0.05, 0.075, acc, [mp[0], mp[1] - 0.02, mp[2] * L], [0, 0, Math.PI / 2], 16); }
+  if (W.bipod) for (const sx of [-0.035, 0.035]) x.box(0.01, 0.16, 0.01, dark, [sx, by - 0.09, mz * 0.78], [0.35, 0, sx * 6]);
+  if (W.scope && model === 'rifle') { x.cyl(0.026, 0.026, 0.22, dark, [0, 0.175, -0.12], RX, 12); x.cyl(0.032, 0.026, 0.05, dark, [0, 0.175, -0.25], RX, 12); x.cyl(0.03, 0.03, 0.004, 0x4fa3ff, [0, 0.175, -0.276], RX, 12); }
+  // marquage de rareté : bandes colorées sur la carcasse (plus nombreuses quand la rareté monte)
+  for (let i = 0; i <= rar; i++) x.box(0.066 + (model === 'pistol' ? -0.016 : 0), 0.012, 0.014, acc, [0, by + (model === 'pistol' ? 0.0 : -0.01), -0.05 * L - i * 0.03]);
+  const extra = x.build();
+  const geo = mergeGeometries([base, extra]) || base;
+  base.dispose(); extra.dispose();
+  geo.userData.shared = true;
+  return geo;
 }
 
-export function weaponModel(key) {
-  if (!geoCache[key]) geoCache[key] = buildWeaponGeo(key);
-  const m = new THREE.Mesh(geoCache[key], wMatGet());
+export function weaponModel(key, rar = 0) {
+  if (!WEAPONS[key]) key = 'pistol';
+  const ck = key + ':' + rar;
+  if (!geoCache[ck]) geoCache[ck] = buildWeaponGeo(key, rar);
+  const m = new THREE.Mesh(geoCache[ck], wMatGet());
   m.castShadow = true;
   const g = new THREE.Group();
   g.add(m);
   const muzzle = new THREE.Object3D();
-  muzzle.position.set(0, 0.07, MUZZLE_Z[key] ?? -0.3);
+  muzzle.position.set(0, 0.07, muzzleZ(key));
   g.add(muzzle);
   g.userData.muzzle = muzzle;
   return g;
@@ -189,12 +306,12 @@ export function pickupModel(item) {
   const g = new THREE.Group();
   let color;
   if (item.kind === 'weapon') {
-    const w = weaponModel(item.weapon);
+    const w = weaponModel(item.weapon, item.rar || 0);
     w.rotation.y = Math.PI / 2;
     w.scale.setScalar(1.5);
     w.position.y = 0.35;
     g.add(w);
-    color = WEAPONS[item.weapon].color;
+    color = (RARITIES[item.rar || 0] || RARITIES[0]).color;
   } else {
     const m = new THREE.Mesh(pickupGeos()[item.kind === 'med' ? 'med' : 'ammo'], wMatGet());
     m.castShadow = true;
@@ -212,6 +329,11 @@ export function pickupModel(item) {
     new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.12, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending })
   );
   beam.position.y = 0.8;
+  if (item.kind === 'weapon') {
+    const rr = item.rar || 0;
+    beam.scale.y = 1 + rr * 0.6; beam.position.y = 0.8 * beam.scale.y;
+    beam.material.opacity = 0.12 + rr * 0.05; ring.material.opacity = 0.55 + rr * 0.1;
+  }
   g.add(beam);
   g.userData.spin = g.children[0];
   return g;
