@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { mulberry32 } from './util.js';
 import { MeshBuilder } from './builder.js';
 import { ColorBuilder, gableRoof, gableEnds, roundedBox } from './geo.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Physics, STEP } from './physics.js';
 import * as T from './textures.js';
 import * as P from './props.js';
@@ -137,6 +138,18 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
 
   // ---------- murs
   const doorZones = [], windowZones = [], extDoors = [];
+  // vitres cassables : chaque vitre bloque le passage (pas les balles) jusqu'à ce qu'on tire dedans
+  const windows = [], glassGeos = [];
+  let glassVerts = 0;
+  function addGlass(x0, y0, z0, x1, y1, z1) {
+    const g = new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0);
+    g.translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+    const n = g.attributes.position.count;
+    const box = phys.add(x0, y0, Math.min(z0, z1) - 0.02, x1, y1, Math.max(z0, z1) + 0.02, { bullet: false });
+    windows.push({ id: windows.length, x0, y0, z0: z0 - 0.02, x1, y1, z1: z1 + 0.02, box, vStart: glassVerts, vCount: n, broken: false });
+    glassVerts += n;
+    glassGeos.push(g);
+  }
   function addWallBox(x0, y0, z0, x1, y1, z1, mats) {
     B.box(x0, y0, z0, x1, y1, z1, mats);
     phys.add(x0, y0, z0, x1, y1, z1);
@@ -169,7 +182,7 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
       } else if (s.kind === 'window') {
         addWallBox(s.a, 0, z0, s.b, 0.95, z1, mats);
         addWallBox(s.a, 2.25, z0, s.b, WALL_H, z1, mats);
-        B.box(s.a, 0.95, z - 0.012, s.b, 2.25, z + 0.012, 'glass');
+        addGlass(s.a, 0.95, z - 0.012, s.b, 2.25, z + 0.012);
         frameOpening(s.a, s.b, z, 'x', 0.95, 2.25, extSide, true);
         windowZones.push({ x0: s.a - 0.3, x1: s.b + 0.3, z0: z - 0.6, z1: z + 0.6 });
       }
@@ -193,7 +206,7 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
       } else if (s.kind === 'window') {
         addWallBox(x0, 0, s.a, x1, 0.95, s.b, mats);
         addWallBox(x0, 2.25, s.a, x1, WALL_H, s.b, mats);
-        B.box(x - 0.012, 0.95, s.a, x + 0.012, 2.25, s.b, 'glass');
+        addGlass(x - 0.012, 0.95, s.a, x + 0.012, 2.25, s.b);
         frameOpening(s.a, s.b, x, 'z', 0.95, 2.25, extSide, true);
         windowZones.push({ x0: x - 0.6, x1: x + 0.6, z0: s.a - 0.3, z1: s.b + 0.3 });
       }
@@ -593,10 +606,14 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
     B.box(x0, 0, Z0 - 2.4, x1, 0.12, Z0 - 1.6, [null, null, 'dirt', null, 'stone', 'stone']);
     for (let x = x0 + 0.4; x < x1 - 0.3; x += 0.9) { const g = P.bush(r, 0.55, true); D.addBuilt(g, [x, 0.08, Z0 - 2.0], r() * 6); g.dispose(); }
   }
+  const leafBroad = new ColorBuilder(), leafPine = new ColorBuilder(), barkB = new ColorBuilder();
   const nTrees = Math.round((W + Dp) / 4);
   for (let k = 0; k < nTrees; k++) yardPlace(0.8, 0.8, (rc, cx, cz) => {
-    const g = r() < 0.35 ? P.treePine(r, r.range(0.9, 1.2)) : P.treeBroad(r, r.range(0.9, 1.25));
-    D.addBuilt(g, [cx, 0, cz], r() * 6); g.dispose();
+    const pine = r() < 0.35;
+    const t = pine ? P.treePineParts(r, r.range(0.9, 1.15)) : P.treeBroadParts(r, r.range(0.95, 1.25));
+    const rot = r() * 6;
+    barkB.addBuilt(t.trunk, [cx, 0, cz], rot); (pine ? leafPine : leafBroad).addBuilt(t.leaves, [cx, 0, cz], rot);
+    t.trunk.dispose(); t.leaves.dispose();
     solid(cx - 0.25, 0, cz - 0.25, cx + 0.25, 3, cz + 0.25);
   });
   const nHedges = Math.round((W + Dp) / 8);
@@ -682,6 +699,19 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
   const drMesh = new THREE.Mesh(DR.build(), vcMat); drMesh.castShadow = true; roofGroup.add(drMesh);
   const glowMat = new THREE.MeshBasicMaterial({ vertexColors: true, color: new THREE.Color(4, 4, 4), toneMapped: false });
   const gMesh = new THREE.Mesh(glow.build(), glowMat); group.add(gMesh);
+  { const m = new THREE.Mesh(barkB.build(), P.barkMaterial(T.bark())); m.castShadow = true; m.receiveShadow = true; group.add(m); }
+  for (const [lb, tex] of [[leafBroad, T.leafCluster()], [leafPine, T.pineFrond()]]) {
+    const m = new THREE.Mesh(lb.build(), P.foliageMaterial(tex));
+    m.castShadow = true; m.receiveShadow = true; group.add(m);
+  }
+  let glassMesh = null;
+  if (glassGeos.length) {
+    const gg = mergeGeometries(glassGeos, false);
+    glassGeos.forEach(g => g.dispose());
+    glassMesh = new THREE.Mesh(gg, B.buckets.get('glass').mat);
+    glassMesh.renderOrder = 2;
+    group.add(glassMesh);
+  }
   phys.build();
 
   // forêt, collines et montagnes (instanciées, peu coûteuses)
@@ -729,7 +759,7 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
   while (spawns.length < 12) spawns.push(cand[Math.floor(r() * cand.length)]);
 
   return {
-    key: mapKey, label: cfg.label, group, roofGroup, phys, nav, items, spawns, bounds, rooms,
+    key: mapKey, label: cfg.label, group, roofGroup, phys, nav, items, spawns, bounds, rooms, windows, glassMesh,
     house: { x0: X0, x1: X0 + W, z0: Z0, z1: Z0 + Dp },
     wallsForMinimap: phys.boxes.filter(b => b.maxY > 2 && b.maxY < WALL_H + 0.1 && b.solid && b.bullet),
     nextItemId: itemId + 1000,
@@ -743,11 +773,14 @@ function scenery(group, r, bounds, road, q, grassOk) {
   const inner = Math.max(bounds.maxX - bounds.minX, bounds.maxZ - bounds.minZ) / 2 + 30;
   const vcMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 });
   const dummy = new THREE.Object3D();
+  const d0ShadowOk = () => false; // forêt lointaine : hors de la zone d'ombre
   // forêt
-  const kinds = [P.treeBroad(r, 1.2), P.treeBroad(r, 1.0), P.treePine(r, 1.3), P.treePine(r, 1.0)];
+  const kinds = [P.treeBroadParts(r, 1.25), P.treeBroadParts(r, 1.0), P.treePineParts(r, 1.3), P.treePineParts(r, 1.05)];
+  const leafTex = [T.leafCluster(), T.leafCluster(), T.pineFrond(), T.pineFrond()];
   const per = Math.ceil(q.trees / kinds.length);
-  kinds.forEach((geo, ki) => {
-    const im = new THREE.InstancedMesh(geo, vcMat, per);
+  kinds.forEach((parts, ki) => {
+    const im = new THREE.InstancedMesh(parts.trunk, P.barkMaterial(T.bark()), per);
+    const il = new THREE.InstancedMesh(parts.leaves, P.foliageMaterial(leafTex[ki]), per);
     let n = 0;
     for (let t = 0; t < per * 4 && n < per; t++) {
       const a = r() * Math.PI * 2, d = inner + Math.pow(r(), 0.7) * 120;
@@ -758,12 +791,13 @@ function scenery(group, r, bounds, road, q, grassOk) {
       dummy.rotation.set(0, r() * 6.28, 0);
       dummy.scale.setScalar(0.8 + r() * 0.7);
       dummy.updateMatrix();
-      im.setMatrixAt(n++, dummy.matrix);
+      im.setMatrixAt(n, dummy.matrix);
+      il.setMatrixAt(n++, dummy.matrix);
     }
-    im.count = n;
-    im.castShadow = ki < 2;
-    im.receiveShadow = true;
-    group.add(im);
+    im.count = il.count = n;
+    im.castShadow = il.castShadow = d0ShadowOk(ki);
+    im.receiveShadow = il.receiveShadow = true;
+    group.add(im, il);
   });
   // collines (anneau ondulé) et montagnes
   const hills = new THREE.RingGeometry(inner + 90, 420, 96, 6);

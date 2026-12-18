@@ -351,3 +351,56 @@ export function grassBlade() {
     }
   }).map;
 }
+
+// Grappe de feuilles (fond transparent) pour les arbres feuillus
+export function leafCluster() {
+  return tex('leafCluster', 256, 256, (ctx, w, h) => {
+    ctx.clearRect(0, 0, w, h);
+    // petites branches
+    ctx.strokeStyle = 'rgba(70,50,30,0.9)'; ctx.lineWidth = 2;
+    for (let i = 0; i < 6; i++) {
+      ctx.beginPath(); ctx.moveTo(w / 2, h / 2);
+      const a = Math.random() * Math.PI * 2;
+      ctx.lineTo(w / 2 + Math.cos(a) * 90, h / 2 + Math.sin(a) * 90); ctx.stroke();
+    }
+    for (let i = 0; i < 260; i++) {
+      // répartition en disque, plus dense au centre
+      const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * 112;
+      const x = w / 2 + Math.cos(a) * r, y = h / 2 + Math.sin(a) * r;
+      const g = 110 + Math.random() * 80, lum = 0.75 + Math.random() * 0.4;
+      ctx.fillStyle = `rgb(${(50 + Math.random() * 40) * lum},${g * lum},${(30 + Math.random() * 25) * lum})`;
+      ctx.save(); ctx.translate(x, y); ctx.rotate(Math.random() * Math.PI * 2);
+      const L = 9 + Math.random() * 7;
+      ctx.beginPath(); ctx.moveTo(-L, 0); ctx.quadraticCurveTo(0, -L * 0.55, L, 0); ctx.quadraticCurveTo(0, L * 0.55, -L, 0); ctx.fill();
+      ctx.strokeStyle = 'rgba(30,60,20,.5)'; ctx.lineWidth = 0.8; ctx.beginPath(); ctx.moveTo(-L, 0); ctx.lineTo(L, 0); ctx.stroke();
+      ctx.restore();
+    }
+  }).map;
+}
+
+// Rameau d'aiguilles de sapin (fond transparent), le rameau va de gauche (tronc) à droite (pointe)
+export function pineFrond() {
+  return tex('pineFrond', 256, 128, (ctx, w, h) => {
+    ctx.clearRect(0, 0, w, h);
+    const cy = h / 2;
+    for (let k = 0; k < 5; k++) {
+      // rameau principal + rameaux secondaires
+      const y0 = cy + (k - 2) * 14 * (k ? 1 : 0), x0 = k ? 30 + k * 25 : 0, x1 = k ? x0 + 90 : w - 4;
+      const ang = k ? (k % 2 ? -0.35 : 0.35) : 0;
+      ctx.save(); ctx.translate(x0, k ? cy : y0); ctx.rotate(ang);
+      const len = x1 - x0;
+      ctx.strokeStyle = 'rgb(80,55,35)'; ctx.lineWidth = k ? 1.5 : 3;
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(len, 0); ctx.stroke();
+      for (let x = 4; x < len; x += 2.2) {
+        const t = 1 - x / len, nl = (k ? 12 : 20) * (0.45 + t * 0.7);
+        for (const s of [-1, 1]) {
+          const g = 70 + Math.random() * 50;
+          ctx.strokeStyle = `rgb(${25 + Math.random() * 20},${g},${35 + Math.random() * 20})`;
+          ctx.lineWidth = 1.3;
+          ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x + nl * 0.5, s * nl); ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+  }).map;
+}

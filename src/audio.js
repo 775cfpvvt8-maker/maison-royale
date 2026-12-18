@@ -50,6 +50,32 @@ export function playShot(kind, vol = 1) {
   o.start(t); o.stop(t + p.dur + 0.05);
 }
 
+// verre brisé : craquement aigu + tintements des éclats
+export function playGlass(vol = 1) {
+  if (!ctx || vol < 0.02) return;
+  const t = ctx.currentTime;
+  const src = ctx.createBufferSource();
+  src.buffer = noiseBuf;
+  const f = ctx.createBiquadFilter();
+  f.type = 'highpass'; f.frequency.value = 2500;
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.55 * vol, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + 0.35);
+  src.connect(f); f.connect(g); g.connect(master);
+  src.start(t, Math.random() * 0.5, 0.4);
+  for (let i = 0; i < 9; i++) {
+    const tt = t + 0.04 + Math.random() * 0.7;
+    const o = ctx.createOscillator();
+    o.type = 'sine'; o.frequency.value = 3000 + Math.random() * 4500;
+    const og = ctx.createGain();
+    og.gain.setValueAtTime(0.0001, t);
+    og.gain.setValueAtTime(0.07 * vol, tt);
+    og.gain.exponentialRampToValueAtTime(0.0001, tt + 0.12);
+    o.connect(og); og.connect(master);
+    o.start(t); o.stop(tt + 0.15);
+  }
+}
+
 export function playBeep(freq = 600, dur = 0.08, vol = 0.25, type = 'square') {
   if (!ctx) return;
   const t = ctx.currentTime;
@@ -72,4 +98,5 @@ export const sfx = {
   kill: () => { playBeep(500, 0.08, 0.25, 'sine'); setTimeout(() => playBeep(750, 0.08, 0.25, 'sine'), 90); setTimeout(() => playBeep(1000, 0.12, 0.25, 'sine'), 180); },
   heal: () => { playBeep(520, 0.1, 0.2, 'sine'); setTimeout(() => playBeep(780, 0.15, 0.2, 'sine'), 100); },
   step: (v) => playShot('punch', 0.08 * v),
+  glass: (v = 1) => playGlass(v),
 };

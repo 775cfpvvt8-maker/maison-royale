@@ -8,6 +8,7 @@ import { playShot, sfx } from './audio.js';
 import { clamp, angleLerp, angleDiff, mulberry32 } from './util.js';
 import * as T from './textures.js';
 import { ViewModel } from './viewmodel.js';
+import { WIND } from './props.js';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -25,6 +26,19 @@ export const QUALITY = {
 const SNAP_RATE = 1 / 15, SEND_RATE = 1 / 20;
 const EYE = 1.55;
 const tmpV = new THREE.Vector3(), tmpV2 = new THREE.Vector3();
+
+// distance le long du rayon jusqu'à une boîte {x0,y0,z0,x1,y1,z1}, ou null
+function rayAABB(o, d, b) {
+  let t0 = 0, t1 = Infinity;
+  for (const [oc, dc, lo, hi] of [[o.x, d.x, b.x0, b.x1], [o.y, d.y, b.y0, b.y1], [o.z, d.z, b.z0, b.z1]]) {
+    if (Math.abs(dc) < 1e-9) { if (oc < lo || oc > hi) return null; continue; }
+    let ta = (lo - oc) / dc, tb = (hi - oc) / dc;
+    if (ta > tb) [ta, tb] = [tb, ta];
+    t0 = Math.max(t0, ta); t1 = Math.min(t1, tb);
+    if (t0 > t1) return null;
+  }
+  return t0;
+}
 
 export class Game {
   constructor(renderer, hud, input) {
@@ -314,6 +328,7 @@ export class Game {
           break;
         case 'hit': this.applyDamage(from, m.target, m.dmg, m.head, m.w); break;
         case 'fx': this.showShotFx(from, m); this.broadcast({ ...m, from }); break;
+        case 'glass': this.breakWindow(m.i, true, m.d ? new THREE.Vector3(...m.d) : null); this.broadcast(m); break;
         case 'pick': this.hostPickup(from, m.id); break;
         case 'drop': this.spawnItem(m.d); break;
       }
@@ -321,6 +336,7 @@ export class Game {
       switch (m.t) {
         case 'snap': this.applySnap(m); break;
         case 'fx': if (m.from !== this.myId) this.showShotFx(m.from, m); break;
+        case 'glass': this.breakWindow(m.i, true, m.d ? new THREE.Vector3(...m.d) : null); break;
         case 'take': this.removeItem(m.id); this.applyTake(m.by, m.d); break;
         case 'item': this.addItem(m.it); break;
         case 'kill': this.onKill(m); break;
@@ -497,6 +513,12 @@ export class Game {
         const h = rayVsCharacter(origin.x, origin.y, origin.z, d.x, d.y, d.z, t, bestT);
         if (h && h.t > minT && h.t < bestT) { bestT = h.t; hitEnt = t; head = h.head; }
       }
+      // les vitres sur le trajet se brisent (la balle continue)
+      for (const win of this.map.windows) {
+        if (win.broken) continue;
+        const tw = rayAABB(origin, d, win);
+        if (tw !== null && tw < bestT) this.breakWindow(win.id, false, d);
+      }
       const end = { x: origin.x + d.x * bestT, y: origin.y + d.y * bestT, z: origin.z + d.z * bestT };
       // 2) le trajet depuis le torse jusqu'au point visé doit être libre (pas de tir à travers un mur collé au joueur)
       if (!this.map.phys.lineOfSight(chest.x, chest.y, chest.z, end.x - d.x * 0.15, end.y - d.y * 0.15, end.z - d.z * 0.15)) {
@@ -526,6 +548,71 @@ export class Game {
     }
     if (slot.mag === 0) setTimeout(() => this.startReload(e), 200);
     return true;
+  }
+
+  // ennemi visé par le viseur (à portée et sans mur entre les deux), pour le tir automatique
+  enemyUnderCrosshair(me, w) {
+    const o = this.camera.position, d = this.camera.getWorldDirection(tmpV2);
+    const range = w.melee ? w.range + 0.6 : w.range;
+    let best = null, bestT = range;
+    for (const t of this.ents.values()) {
+      if (t === me || !t.alive) continue;
+      const h = rayVsCharacter(o.x, o.y, o.z, d.x, d.y, d.z, t, bestT);
+      if (h && h.t < bestT) { bestT = h.t; best = t; }
+    }
+    if (!best) return null;
+    const wall = this.map.phys.raycast(o.x, o.y, o.z, d.x, d.y, d.z, bestT);
+    return wall.dist < bestT - 0.05 ? null : best;
+  }
+
+  // ---------------------------------------------------------------- vitres
+  breakWindow(i, fromNet, dir) {
+    const win = this.map.windows[i];
+    if (!win || win.broken) return;
+    win.broken = true;
+    win.box.solid = false; // on peut maintenant passer par la fenêtre
+    const pos = this.map.glassMesh.geometry.attributes.position;
+    for (let v = win.vStart; v < win.vStart + win.vCount; v++) pos.setXYZ(v, 0, -50, 0);
+    pos.needsUpdate = true;
+    // éclats de verre
+    const cx = (win.x0 + win.x1) / 2, cy = (win.y0 + win.y1) / 2, cz = (win.z0 + win.z1) / 2;
+    const alongX = win.x1 - win.x0 > win.z1 - win.z0, span = alongX ? win.x1 - win.x0 : win.z1 - win.z0;
+    const push = dir ? dir.clone().setY(0).normalize() : new THREE.Vector3();
+    const n = this.q.post ? 26 : 16;
+    for (let k = 0; k < n; k++) {
+      const sz = 0.08 + Math.random() * 0.2;
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, sz, sz * (Math.random() - 0.3), 0, sz * (Math.random() - 0.5), sz, 0], 3));
+      g.computeVertexNormals();
+      const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0xe6f4ff, emissive: 0x5a7a90, roughness: 0.05, metalness: 0.5, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false }));
+      const u = (Math.random() - 0.5) * span, h = (Math.random() - 0.5) * (win.y1 - win.y0);
+      m.position.set(alongX ? cx + u : cx, cy + h, alongX ? cz : cz + u);
+      m.rotation.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
+      this.scene.add(m);
+      const side = Math.random() < 0.5 ? -1 : 1;
+      const vel = new THREE.Vector3(alongX ? (Math.random() - 0.5) * 1.5 : side * Math.random() * 1.2, Math.random() * 1.5, alongX ? side * Math.random() * 1.2 : (Math.random() - 0.5) * 1.5).addScaledVector(push, 2 + Math.random() * 2.5);
+      this.fx.push({ obj: m, t: 0, life: 2.2 + Math.random(), kind: 'shard', vel, spin: new THREE.Vector3(Math.random() * 10, Math.random() * 10, Math.random() * 10) });
+    }
+    // morceaux restés coincés dans le cadre (bords dentelés)
+    if (!this.glassTeethMat) this.glassTeethMat = new THREE.MeshStandardMaterial({ color: 0xbfe0f5, roughness: 0.05, metalness: 0.8, transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthWrite: false });
+    const tp = [];
+    const P = (u, v) => alongX ? [win.x0 + u, win.y0 + v, cz] : [cx, win.y0 + v, win.z0 + 0.02 + u];
+    const H = win.y1 - win.y0;
+    for (let k = 0; k < 7; k++) {
+      const edge = k % 4, a = Math.random() * (edge < 2 ? span : H), w = 0.15 + Math.random() * 0.25, dpt = 0.12 + Math.random() * 0.3;
+      if (edge === 0) tp.push(...P(a, 0), ...P(Math.min(span, a + w), 0), ...P(a + w * 0.4, dpt));            // bas
+      else if (edge === 1) tp.push(...P(a, H), ...P(Math.min(span, a + w), H), ...P(a + w * 0.6, H - dpt));  // haut
+      else if (edge === 2) tp.push(...P(0, a), ...P(0, Math.min(H, a + w)), ...P(dpt, a + w * 0.5));           // gauche
+      else tp.push(...P(span, a), ...P(span, Math.min(H, a + w)), ...P(span - dpt, a + w * 0.5));              // droite
+    }
+    const tg = new THREE.BufferGeometry(); tg.setAttribute('position', new THREE.Float32BufferAttribute(tp, 3)); tg.computeVertexNormals();
+    this.scene.add(new THREE.Mesh(tg, this.glassTeethMat));
+    sfx.glass(clamp(1 - Math.hypot(cx - this.camera.position.x, cz - this.camera.position.z) / 50, 0.05, 1));
+    if (!fromNet && this.net) {
+      const msg = { t: 'glass', i, d: dir ? [+dir.x.toFixed(2), +dir.y.toFixed(2), +dir.z.toFixed(2)] : null };
+      if (this.mode === 'host') this.broadcast(msg);
+      else if (this.mode === 'client') this.net.send(msg);
+    }
   }
 
   dealHit(attacker, target, dmg, head, wkey) {
@@ -598,6 +685,14 @@ export class Game {
         this.scene.remove(f.obj);
         f.obj.geometry?.dispose?.(); f.obj.material?.dispose?.();
         this.fx.splice(i, 1);
+        continue;
+      }
+      if (f.kind === 'shard') {
+        f.vel.y -= 14 * dt;
+        f.obj.position.addScaledVector(f.vel, dt);
+        if (f.obj.position.y < 0.06) { f.obj.position.y = 0.06; f.vel.multiplyScalar(0.35); f.vel.y = Math.abs(f.vel.y) * 0.3; f.spin.multiplyScalar(0.3); }
+        f.obj.rotation.x += f.spin.x * dt; f.obj.rotation.y += f.spin.y * dt; f.obj.rotation.z += f.spin.z * dt;
+        f.obj.material.opacity = k > 0.7 ? (1 - k) / 0.3 * 0.85 : 0.85;
         continue;
       }
       f.obj.material.opacity = (1 - k) * (f.kind === 'puff' ? 0.8 : 1);
@@ -684,6 +779,7 @@ export class Game {
 
     // --- objets : rotation
     const time = performance.now() / 1000;
+    WIND.value = time;
     for (const it of this.items.values()) {
       const s = it.mesh.userData.spin;
       if (s) { s.rotation.y = time * 1.5; s.position.y = Math.sin(time * 2 + it.id) * 0.05; }
@@ -739,17 +835,21 @@ export class Game {
     me.speed = Math.hypot(me.x - ox, me.z - oz) / dt;
     me.moveAngle = len > 0.1 ? Math.atan2(mx, my) : 0;
 
-    // tir
-    if (inp.fire && canAct) {
+    // tir (manuel, ou automatique quand le viseur est sur un ennemi)
+    const curSlot = inv.slots[inv.cur];
+    const curW = curSlot ? WEAPONS[curSlot.key] : FIST;
+    this.autoLock = inp.autoFire && canAct && me.alive ? this.enemyUnderCrosshair(me, curW) : null;
+    const autoShoot = !!this.autoLock && inv.reloadT <= 0;
+    if ((inp.fire || autoShoot) && canAct) {
       const slot = inv.slots[inv.cur];
       const w = slot ? WEAPONS[slot.key] : FIST;
-      if (w.auto || !this.fireLatch) {
+      if (w.auto || !this.fireLatch || autoShoot) {
         const dir = new THREE.Vector3();
         this.camera.getWorldDirection(dir);
         const camToMe = this.camera.position.distanceTo(tmpV.set(me.x, me.y + EYE, me.z));
         this.fire(me, this.camera.position, dir, camToMe * 0.8);
       }
-      this.fireLatch = true;
+      this.fireLatch = inp.fire;
     } else this.fireLatch = false;
 
     // objets proches

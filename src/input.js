@@ -11,7 +11,16 @@ export class Input {
     this.sens = 1;
     this.enabled = false;
     this.touch = false;
+    this.autoFire = localStorage.getItem('mr_auto') === '1'; // tir automatique quand le viseur est sur un ennemi
+    this.onAutoChange = null;
     this._bindKeyboard();
+  }
+
+  setAuto(v) {
+    this.autoFire = v;
+    localStorage.setItem('mr_auto', v ? '1' : '0');
+    document.getElementById('tAuto')?.classList.toggle('on', v);
+    this.onAutoChange?.(v);
   }
 
   consume(action) { const h = this.pressed.has(action); this.pressed.delete(action); return h; }
@@ -24,6 +33,7 @@ export class Input {
       if (e.code === 'Tab') e.preventDefault();
       this.keys.add(e.code);
       if (codeMap[e.code] && !e.repeat) this.pressed.add(codeMap[e.code]);
+      if (e.code === 'KeyT' && !e.repeat) this.setAuto(!this.autoFire);
       this._kbMove();
     });
     addEventListener('keyup', (e) => { this.keys.delete(e.code); this._kbMove(); });
@@ -138,6 +148,8 @@ export class Input {
     hold('tPick', () => this.pressed.add('pick'));
     hold('tCrouch', () => this.pressed.add('crouch'));
     hold('tAim', () => { this.aimToggle = !this.aimToggle; this.aim = this.aimToggle; });
+    hold('tAuto', () => this.setAuto(!this.autoFire));
+    document.getElementById('tAuto').classList.toggle('on', this.autoFire);
   }
 
   reset() {

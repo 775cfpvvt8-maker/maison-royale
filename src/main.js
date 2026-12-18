@@ -67,8 +67,8 @@ document.querySelectorAll('#botStep button').forEach(b => b.onclick = () => {
 $('name').oninput = (e) => { settings.name = e.target.value.trim(); localStorage.setItem('mr_name', settings.name); };
 $('sens').oninput = (e) => { settings.sens = +e.target.value; input.sens = settings.sens; localStorage.setItem('mr_sens', settings.sens); };
 $('controlsHelp').innerHTML = touch
-  ? 'Joystick à gauche pour bouger · glisse à droite pour viser · boutons TIR, RECHARGER, SAUT, VISER, ARME'
-  : 'ZQSD / WASD : bouger · Souris : viser · Clic : tirer · Clic droit : viser<br>R : recharger · Espace : sauter · E : ramasser · C : s\'accroupir · 1/2 ou molette : arme · Maj : courir · Échap : pause';
+  ? 'Joystick à gauche pour bouger · glisse à droite pour viser · boutons TIR, RECHARGER, SAUT, VISER, ARME · TIR AUTO : tire tout seul quand le viseur est sur un ennemi'
+  : 'ZQSD / WASD : bouger · Souris : viser · Clic : tirer · Clic droit : viser<br>T : tir automatique · R : recharger · Espace : sauter · E : ramasser · C : s\'accroupir · 1/2 ou molette : arme · Maj : courir · Échap : pause';
 
 function myName() { return (settings.name || 'Joueur').slice(0, 14); }
 

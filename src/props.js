@@ -321,29 +321,138 @@ export function car(color) {
   return b.build();
 }
 
-export function treeBroad(rnd, scale = 1) {
-  const b = C();
-  const trunkH = 2.2 * scale;
-  b.cyl(0.14 * scale, 0.24 * scale, trunkH, 0x5a3d26, [0, trunkH / 2, 0], [0, 0, 0], 8);
-  b.cyl(0.07 * scale, 0.1 * scale, 1.0 * scale, 0x5a3d26, [0.35 * scale, trunkH + 0.2 * scale, 0], [0, 0, -0.6], 6);
-  const greens = [0x2f6f2a, 0x3d8b35, 0x2a5e26, 0x4b9a3c];
-  for (let i = 0; i < 7; i++) {
-    const a = rnd() * Math.PI * 2, r = (0.4 + rnd() * 0.7) * scale;
-    const s = (0.9 + rnd() * 0.6) * scale;
-    b.add(new THREE.IcosahedronGeometry(1, 1), greens[i % 4], [Math.cos(a) * r, trunkH + (0.6 + rnd() * 1.3) * scale, Math.sin(a) * r], [rnd(), rnd(), 0], [s, s * 0.85, s]);
+// ---------------------------------------------------------------- arbres réalistes
+// Chaque arbre = tronc + branches (géométrie colorée) et feuillage en "cartes" de feuilles texturées
+// (transparence alphaTest), avec des normales arrondies pour un éclairage doux, et du vent (shader).
+export const WIND = { value: 0 };
+const leafMats = new Map();
+export function foliageMaterial(map) {
+  if (leafMats.has(map)) return leafMats.get(map);
+  const m = new THREE.MeshStandardMaterial({ map, alphaTest: 0.45, side: THREE.DoubleSide, vertexColors: true, roughness: 0.85 });
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uWind = WIND;
+    sh.vertexShader = 'uniform float uWind;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      float wk = max(0.0, position.y - 1.2) * 0.035;
+      float ph = position.x * 0.7 + position.z * 0.5;
+      transformed.x += sin(uWind * 1.7 + ph) * wk + sin(uWind * 4.3 + ph * 3.0) * wk * 0.25;
+      transformed.z += cos(uWind * 1.3 + ph) * wk * 0.7;`);
+  };
+  leafMats.set(map, m);
+  return m;
+}
+let barkMat = null;
+export function barkMaterial(tex) {
+  if (!barkMat) {
+    const map = tex.map.clone(); map.repeat.set(2, 3); map.needsUpdate = true;
+    const nm = tex.normalMap ? tex.normalMap.clone() : null; if (nm) { nm.repeat.set(2, 3); nm.needsUpdate = true; }
+    barkMat = new THREE.MeshStandardMaterial({ map, normalMap: nm, vertexColors: true, roughness: 0.95 });
   }
-  return b.build();
+  return barkMat;
 }
 
-export function treePine(rnd, scale = 1) {
-  const b = C();
-  b.cyl(0.12 * scale, 0.2 * scale, 1.4 * scale, 0x4e3420, [0, 0.7 * scale, 0], [0, 0, 0], 7);
-  const g = [0x1f4d2b, 0x2a5f35, 0x24563a];
-  for (let i = 0; i < 4; i++) {
-    const r = (1.6 - i * 0.33) * scale, h = (1.8 - i * 0.2) * scale;
-    b.add(new THREE.ConeGeometry(r, h, 9), g[i % 3], [0, (1.4 + i * 1.0 + h / 2 - 0.3) * scale, 0], [0, rnd() * 3, 0]);
+// branche conique entre deux points
+function branch(b, p0, p1, r0, r1, color, seg = 7) {
+  const d = new THREE.Vector3().subVectors(p1, p0), len = d.length();
+  const g = new THREE.CylinderGeometry(r1, r0, len, seg, 1);
+  const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize());
+  const e = new THREE.Euler().setFromQuaternion(q);
+  const mid = p0.clone().add(p1).multiplyScalar(0.5);
+  b.add(g, color, [mid.x, mid.y, mid.z], [e.x, e.y, e.z]);
+}
+
+// une grappe = 3 cartes croisées
+function leafCard(L, center, size, tint, rnd) {
+  for (let k = 0; k < 3; k++) {
+    const g = new THREE.PlaneGeometry(size, size);
+    L.add(g, tint, [center.x, center.y, center.z], [rnd() * Math.PI, rnd() * Math.PI, rnd() * Math.PI]);
   }
-  return b.build();
+}
+
+// normales orientées depuis le centre du houppier : feuillage éclairé comme un volume
+function roundNormals(geo, cx, cy, cz, sy = 1) {
+  const p = geo.attributes.position, n = geo.attributes.normal, v = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) {
+    v.set(p.getX(i) - cx, (p.getY(i) - cy) / sy, p.getZ(i) - cz).normalize();
+    v.y = v.y * 0.8 + 0.25; v.normalize();
+    n.setXYZ(i, v.x, v.y, v.z);
+  }
+  n.needsUpdate = true;
+  return geo;
+}
+
+const BARK = 0xc9b8a4, BARK_D = 0x9c8a76; // teinte appliquée à la texture d'écorce
+export function treeBroadParts(rnd, scale = 1) {
+  const T = C(), L = C();
+  const s = scale, trunkH = (2.3 + rnd() * 0.8) * s;
+  const lean = new THREE.Vector3((rnd() - 0.5) * 0.3, 0, (rnd() - 0.5) * 0.3).multiplyScalar(s);
+  const top = new THREE.Vector3(lean.x, trunkH, lean.z);
+  branch(T, new THREE.Vector3(0, 0, 0), top, 0.26 * s, 0.15 * s, BARK, 10);
+  for (let i = 0; i < 5; i++) { // racines apparentes
+    const a = i / 5 * Math.PI * 2 + rnd() * 0.5;
+    branch(T, new THREE.Vector3(Math.cos(a) * 0.45 * s, 0.02, Math.sin(a) * 0.45 * s), new THREE.Vector3(Math.cos(a) * 0.08 * s, 0.5 * s, Math.sin(a) * 0.08 * s), 0.06 * s, 0.12 * s, BARK_D, 6);
+  }
+  const crownC = new THREE.Vector3(lean.x, trunkH + 1.5 * s, lean.z);
+  const tips = [];
+  const nB = 5 + Math.floor(rnd() * 3);
+  for (let i = 0; i < nB; i++) {
+    const a = i / nB * Math.PI * 2 + rnd() * 0.6;
+    const h0 = trunkH * (0.65 + rnd() * 0.35);
+    const p0 = new THREE.Vector3(lean.x * h0 / trunkH, h0, lean.z * h0 / trunkH);
+    const up = 0.6 + rnd() * 0.7, len = (1.4 + rnd() * 0.9) * s;
+    const p1 = p0.clone().add(new THREE.Vector3(Math.cos(a) * len, up * len, Math.sin(a) * len));
+    branch(T, p0, p1, 0.1 * s, 0.05 * s, BARK, 6);
+    tips.push(p1);
+    for (let j = 0; j < 2; j++) { // rameaux
+      const a2 = a + (rnd() - 0.5) * 1.6, l2 = len * (0.45 + rnd() * 0.3);
+      const q0 = p0.clone().lerp(p1, 0.5 + rnd() * 0.3);
+      const q1 = q0.clone().add(new THREE.Vector3(Math.cos(a2) * l2, (0.3 + rnd() * 0.8) * l2, Math.sin(a2) * l2));
+      branch(T, q0, q1, 0.045 * s, 0.02 * s, BARK, 5);
+      tips.push(q1);
+    }
+  }
+  tips.push(top.clone().add(new THREE.Vector3(0, 1.4 * s, 0)));
+  branch(T, top, tips[tips.length - 1], 0.12 * s, 0.04 * s, BARK, 6);
+  // feuillage : grappes au bout des branches + remplissage du houppier
+  const greens = [0x9fc27a, 0x86b062, 0xb5cf86, 0x7fa65a, 0xa9c98a];
+  for (const t of tips) {
+    for (let k = 0; k < 3; k++) leafCard(L, t.clone().add(new THREE.Vector3((rnd() - 0.5) * 0.9, (rnd() - 0.3) * 0.7, (rnd() - 0.5) * 0.9).multiplyScalar(s)), (1.8 + rnd() * 0.7) * s, greens[Math.floor(rnd() * 5)], rnd);
+  }
+  for (let k = 0; k < 22; k++) {
+    const a = rnd() * Math.PI * 2, r = Math.sqrt(rnd()) * 2.0 * s;
+    leafCard(L, crownC.clone().add(new THREE.Vector3(Math.cos(a) * r, (rnd() - 0.4) * 1.7 * s, Math.sin(a) * r)), (1.9 + rnd() * 0.7) * s, greens[Math.floor(rnd() * 5)], rnd);
+  }
+  const leaves = roundNormals(L.build(), crownC.x, crownC.y, crownC.z, 0.8);
+  return { trunk: T.build(), leaves };
+}
+
+export function treePineParts(rnd, scale = 1) {
+  const T = C(), L = C();
+  const s = scale, H = (6.5 + rnd() * 2) * s;
+  branch(T, new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, H, 0), 0.22 * s, 0.03 * s, 0xa08a78, 9);
+  const greens = [0xa6c49a, 0x93b588, 0xb8d0a8];
+  const layers = 13;
+  for (let i = 0; i < layers; i++) {
+    const t = i / (layers - 1);
+    const y = (1.3 + t * (H / s - 1.9)) * s;
+    const len = (2.3 * (1 - t) + 0.45) * s;
+    const n = 10 - Math.floor(t * 4);
+    for (let k = 0; k < n; k++) {
+      const a = k / n * Math.PI * 2 + rnd() * 0.5 + i;
+      // carte allant du tronc vers l'extérieur, inclinée vers le bas
+      const g = new THREE.PlaneGeometry(len, Math.max(0.6 * s, len * 0.75));
+      g.translate(len / 2, 0, 0);
+      g.rotateX(Math.PI / 2 * (0.25 + rnd() * 0.5));   // un peu de volume
+      g.rotateZ(-(0.25 + rnd() * 0.2) - t * 0.1);       // les rameaux retombent
+      g.rotateY(a);
+      L.add(g, greens[Math.floor(rnd() * 3)], [0, y, 0]);
+    }
+  }
+  // flèche au sommet
+  const g = new THREE.PlaneGeometry(0.5 * s, 1.1 * s); g.rotateZ(Math.PI / 2);
+  L.add(g, greens[0], [0, H - 0.2 * s, 0], [0, 0, Math.PI / 2]);
+  L.add(g, greens[0], [0, H - 0.2 * s, 0], [0, Math.PI / 2, Math.PI / 2]);
+  const leaves = roundNormals(L.build(), 0, H * 0.45, 0, 1.8);
+  return { trunk: T.build(), leaves };
 }
 
 export function bush(rnd, s = 1, flowers = false) {

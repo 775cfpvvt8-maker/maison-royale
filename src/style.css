@@ -52,6 +52,7 @@ button.small { padding: 6px 10px; font-size: .85em; }
 #crosshair::before, #crosshair::after { content: ""; position: absolute; background: #fff; box-shadow: 0 0 2px #000; }
 #crosshair::before { left: 10px; top: 0; width: 2px; height: 22px; }
 #crosshair::after { top: 10px; left: 0; height: 2px; width: 22px; }
+#crosshair.locked::before, #crosshair.locked::after { background: #ff3b3b; }
 #hitmarker { position: absolute; left: 50%; top: 50%; width: 30px; height: 30px; transform: translate(-50%,-50%) rotate(45deg); opacity: 0; transition: opacity .15s; }
 #hitmarker::before, #hitmarker::after { content: ""; position: absolute; background: #ff3b3b; }
 #hitmarker::before { left: 14px; top: 0; width: 2px; height: 30px; }
@@ -100,6 +101,10 @@ button.small { padding: 6px 10px; font-size: .85em; }
 #tAim { right: calc(env(safe-area-inset-right) + 132px); bottom: 92px; width: 60px; height: 60px; }
 #tReload { right: calc(env(safe-area-inset-right) + 40px); bottom: 130px; width: 62px; height: 62px; font-size: 8px; }
 #tSwap { right: calc(env(safe-area-inset-right) + 112px); bottom: 162px; width: 54px; height: 54px; font-size: 10px; }
+#tAuto { right: calc(env(safe-area-inset-right) + 186px); bottom: 166px; width: 54px; height: 54px; font-size: 9px; line-height: 1.15; }
+#tAuto.on { background: rgba(40,200,90,.65); border-color: #b6ffcb; box-shadow: 0 0 12px rgba(60,220,110,.7); }
+#autoTag { position: absolute; left: 50%; bottom: 120px; transform: translateX(-50%); background: rgba(30,170,80,.75); color: #fff; font-weight: 800; font-size: 12px; padding: 3px 10px; border-radius: 10px; display: none; }
+#autoTag.on { display: block; }
 #tPick { left: 50%; transform: translateX(-50%); bottom: 70px; width: auto; height: 46px; border-radius: 12px; padding: 0 22px; font-size: 14px; background: rgba(255,170,60,.6); display: none; }
 #tPick.show { display: block; }
 body.touch #bottom { bottom: 4px; left: calc(50% - 20px); transform: translateX(-50%) scale(.78); transform-origin: bottom center; gap: 8px; }

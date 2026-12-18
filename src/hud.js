@@ -51,6 +51,8 @@ export class Hud {
     const me = game.me;
     const scoped = game.input.aim && me.alive && me.weapon === 'sniper';
     $('scope').classList.toggle('on', scoped);
+    $('autoTag').classList.toggle('on', game.input.autoFire && me.alive);
+    $('crosshair').classList.toggle('locked', !!game.autoLock);
     this.el.classList.toggle('scoped', scoped);
     if (this.t > 0) return;
     this.t = 0.1;
