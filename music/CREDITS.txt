@@ -1,0 +1,9 @@
+Musiques — toutes sous licence CC0 1.0 (domaine public, aucune attribution requise)
+https://creativecommons.org/publicdomain/zero/1.0/
+
+menu.mp3   : "Sequence - 8 bit music loop" par michorvath
+             https://freesound.org/people/michorvath/sounds/412343/
+combat.mp3 : "Rivalry - 8 bit music loop" par michorvath
+             https://freesound.org/people/michorvath/sounds/412344/
+
+Fichiers réencodés en mono 64 kbit/s pour alléger le chargement.
