@@ -12,11 +12,34 @@ export function makeCode() {
   return s;
 }
 
+// Serveurs ICE : STUN pour trouver l'adresse publique, et surtout des relais TURN
+// pour quand une connexion directe est impossible (box, 4G, Wi-Fi d'école…).
+// Sans relais, deux joueurs dans des maisons différentes ne se connectent souvent pas.
+const ICE = [
+  { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] },
+  { urls: ['turn:eu-0.turn.peerjs.com:3478', 'turn:us-0.turn.peerjs.com:3478'], username: 'peerjs', credential: 'peerjsp' },
+  { urls: ['turn:openrelay.metered.ca:80', 'turn:openrelay.metered.ca:443', 'turn:openrelay.metered.ca:443?transport=tcp'], username: 'openrelayproject', credential: 'openrelayproject' },
+];
 const PEER_OPTS = {
   debug: 0,
-  config: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }] },
+  pingInterval: 4000,
+  config: { iceServers: ICE },
   ...(window.__PEER_OPTS || {}), // utilisé pour les tests locaux
 };
+
+// si le lien avec le serveur de mise en relation saute (appli en arrière-plan, réseau qui change), on le rétablit
+function keepSignaling(peer) {
+  let tries = 0;
+  peer.on('disconnected', () => {
+    if (peer.destroyed || tries > 20) return;
+    tries++;
+    setTimeout(() => { if (!peer.destroyed && peer.disconnected) { try { peer.reconnect(); } catch (e) { /* rien */ } } }, 800 * Math.min(tries, 5));
+  });
+  peer.on('open', () => { tries = 0; });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && !peer.destroyed && peer.disconnected) { try { peer.reconnect(); } catch (e) { /* rien */ } }
+  });
+}
 
 export class HostNet {
   constructor() {
@@ -30,8 +53,15 @@ export class HostNet {
       this.code = code;
       this.peer = new Peer(PREFIX + code, PEER_OPTS);
       const to = setTimeout(() => reject(new Error('Délai dépassé : vérifie ta connexion Internet.')), 12000);
+      keepSignaling(this.peer);
       this.peer.on('open', () => { clearTimeout(to); resolve(code); });
-      this.peer.on('error', (e) => { clearTimeout(to); reject(e); });
+      this.peer.on('error', (e) => {
+        clearTimeout(to);
+        // erreurs passagères après l'ouverture : on ne casse pas le salon
+        if (this.peer.open || ['network', 'server-error', 'socket-error', 'socket-closed', 'disconnected'].includes(e.type) && this.code && this.started) return;
+        reject(e);
+      });
+      this.peer.on('open', () => { this.started = true; });
       this.peer.on('connection', (conn) => {
         conn.on('open', () => {
           if (this.conns.size >= MAX_PLAYERS - 1 || this.locked) {
@@ -62,14 +92,23 @@ export class ClientNet {
   connect(code) {
     return new Promise((resolve, reject) => {
       this.peer = new Peer(PEER_OPTS);
-      const to = setTimeout(() => reject(new Error('Impossible de rejoindre : code incorrect ou partie introuvable.')), 15000);
+      keepSignaling(this.peer);
+      let done = false, found = false;
+      const fail = (e) => { if (done) return; done = true; clearTimeout(to); reject(e); };
+      const to = setTimeout(() => fail(new Error(found
+        ? 'La partie existe mais la connexion n\'arrive pas à passer (réseau très filtré : Wi-Fi d\'école/travail…). Essayez un autre réseau, par ex. le partage de connexion 4G.'
+        : 'Impossible de rejoindre : vérifie le code, et que l\'hôte garde le jeu ouvert à l\'écran.')), 25000);
       this.peer.on('error', (e) => {
-        clearTimeout(to);
-        reject(e.type === 'peer-unavailable' ? new Error('Aucune partie avec ce code.') : e);
+        if (e.type === 'peer-unavailable') fail(new Error('Aucune partie avec ce code. Vérifie le code, et que l\'hôte a toujours le salon ouvert (le jeu au premier plan).'));
+        else if (!this.peer.open || !found) fail(new Error('Erreur réseau (' + (e.type || e.message) + '). Réessaie dans quelques secondes.'));
       });
       this.peer.on('open', () => {
+        if (this.conn) return;   // reconnexion au serveur : la connexion de jeu existe déjà
         this.conn = this.peer.connect(PREFIX + code.toUpperCase(), { reliable: true, serialization: 'json' });
-        this.conn.on('open', () => { clearTimeout(to); this.id = this.peer.id; resolve(); });
+        // l'hôte a été trouvé : on attend que la liaison directe ou relayée s'établisse
+        this.conn.on('iceStateChanged', (st) => { if (st === 'checking' || st === 'connected') found = true; });
+        setTimeout(() => { found = found || !!this.conn?.peerConnection; }, 3000);
+        this.conn.on('open', () => { if (done) return; done = true; clearTimeout(to); this.id = this.peer.id; resolve(); });
         this.conn.on('data', (d) => this.onMessage(d));
         this.conn.on('close', () => this.onClose());
         this.conn.on('error', () => this.onClose());

@@ -8,6 +8,7 @@ import { playShot, playGun, playFx, playBoom, playHiss, playSwing, playStep, pla
 import { clamp, angleLerp, angleDiff, mulberry32 } from './util.js';
 import * as T from './textures.js';
 import { ViewModel } from './viewmodel.js';
+import { recordGame } from './profile.js';
 import { WIND } from './props.js';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
@@ -15,6 +16,17 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+// Difficulté des bots : temps de réaction, erreur de visée (départ / minimum / progrès par seconde), dégâts sur les humains
+export const BOT_DIFF = {
+  facile:    { react: 0.95, reactR: 0.6, aim: 0.24, aimMin: 0.1, aimGain: 0.035, dmg: 0.5, sight: 24, nade: 0.3 },
+  normal:    { react: 0.55, reactR: 0.5, aim: 0.16, aimMin: 0.05, aimGain: 0.06, dmg: 0.7, sight: 32, nade: 0.6 },
+  difficile: { react: 0.28, reactR: 0.3, aim: 0.11, aimMin: 0.028, aimGain: 0.09, dmg: 0.9, sight: 38, nade: 0.8 },
+};
+
+export const DM_TIME = 300;           // durée du match à mort (s)
+export const TEAM_COLORS = [0x3d8bff, 0xff4d4d, 0x2ecc71, 0xf1c40f, 0xb36bff];
+export const TEAM_NAMES = ['Bleue', 'Rouge', 'Verte', 'Jaune', 'Violette'];
 
 // Niveaux de qualité graphique
 export const QUALITY = {
@@ -60,6 +72,14 @@ export class Game {
     this.isHost = opts.mode !== 'client';
     this.net = opts.net;
     this.myId = opts.myId;
+    // difficulté des bots (réglée par l'hôte)
+    this.botD = BOT_DIFF[opts.diff] || BOT_DIFF.normal;
+    // mode de jeu : battle royale, équipes, match à mort (5 min, réapparition)
+    this.gameMode = opts.game || 'br';
+    this.teamMode = this.gameMode === 'teams';
+    this.dm = this.gameMode === 'dm';
+    this.teamSize = clamp(opts.teamSize || 2, 2, 3);
+    this.dmLeft = DM_TIME;
     this.rng = mulberry32(opts.seed ^ 0x9e3779b9);
 
     // --- scène
@@ -131,10 +151,19 @@ export class Game {
 
     // --- entités
     this.ents = new Map();
+    this.playersList = opts.players;
     opts.players.forEach((p, i) => {
+      if (this.teamMode) {
+        // équipes : les coéquipiers apparaissent ensemble
+        const team = Math.floor(i / this.teamSize), k = i % this.teamSize;
+        const sp = this.map.spawns[team % this.map.spawns.length];
+        this.addEntity({ ...p, team, x: sp.x + (k - (this.teamSize - 1) / 2) * 0.8, z: sp.z + (k % 2) * 0.4 });
+        return;
+      }
       const sp = this.map.spawns[i % this.map.spawns.length];
       this.addEntity({ ...p, x: sp.x + (i >= this.map.spawns.length ? 0.6 : 0), z: sp.z });
     });
+    if (this.dm) { this.zone.r = this.zone.startR = this.zone.from.r = 1e4; this.zone.phases = []; }
     this.me = this.ents.get(this.myId);
     this.me.yaw = Math.atan2(this.me.x, this.me.z); // regarde vers la maison
     this.spectate = null;
@@ -154,10 +183,12 @@ export class Game {
     // statistiques de fin de partie (joueur local)
     this.stats = { dmg: 0, shots: 0, hits: 0, heads: 0, wDmg: {}, t0: 0, tEnd: 0 };
     this.shotN = 0; this.lastHitShot = -1;
+    this.recorded = false; this.unlocked = [];
     this.camDist = 2.6;
     this.shake = 0;
     this.hud.reset(this);
     this.hud.buildMinimap(this.map);
+    this.hud.tutoStart(this);
     this.running = true;
     this.input.enabled = true;
   }
@@ -203,17 +234,21 @@ export class Game {
 
   // ---------------------------------------------------------------- entités
   addEntity(p) {
-    const char = new Character(p.color, (p.id.length * 0.137 + p.name.charCodeAt(1 % p.name.length) * 0.0731) % 1);
+    const char = new Character(p.color, (p.id.length * 0.137 + p.name.charCodeAt(1 % p.name.length) * 0.0731) % 1, p.hat ?? -1);
     this.scene.add(char.root);
     const e = {
       id: p.id, name: String(p.name).replace(/[<>&"']/g, ''), color: p.color, isBot: !!p.isBot,
       x: p.x, y: 0, z: p.z, vy: 0, yaw: Math.random() * Math.PI * 2, pitch: 0,
+      team: p.team ?? null,
       hp: 100, alive: true, crouch: false, onGround: true, speed: 0, moveAngle: 0, weapon: null, kills: 0,
       char, tx: p.x, ty: 0, tz: p.z, tyaw: 0,
       inv: { slots: [null, null], cur: 0, reloadT: 0, fireCd: 0, nades: { frag: 0, impact: 0, smoke: 0 }, nadeSel: 'frag', nadeCd: 0 },
     };
     if (p.id !== this.myId) {
-      e.tag = nameTag(p.name, p.color);
+      const mate = this.teamMode && e.team === this.myTeam();
+      e.tag = nameTag((mate ? '🤝 ' : '') + p.name, this.teamMode ? TEAM_COLORS[e.team % TEAM_COLORS.length] : p.color);
+      // coéquipier : son nom se voit à travers les murs
+      if (mate) { e.tag.material.depthTest = false; e.tag.renderOrder = 10; }
       char.root.add(e.tag);
     }
     if (e.isBot) e.brain = { path: null, pathT: 0, target: null, seeT: 0, reactT: 0, strafe: 1, strafeT: 0, goal: null, stuckT: 0, lx: e.x, lz: e.z, scanT: Math.random() * 0.3, aimErr: 0, nadeCd: 3 + Math.random() * 5, smokeCd: 0 };
@@ -227,6 +262,10 @@ export class Game {
     e.char.dispose();
     this.ents.delete(id);
   }
+
+  // adversaire ? (en mode équipes, les coéquipiers ne sont pas des cibles)
+  myTeam() { const i = this.playersList?.findIndex(p => p.id === this.myId) ?? -1; return this.teamMode && i >= 0 ? Math.floor(i / this.teamSize) : null; }
+  isFoe(a, b) { return a !== b && !(this.teamMode && a.team != null && a.team === b.team); }
 
   aliveCount() { let n = 0; for (const e of this.ents.values()) if (e.alive) n++; return n; }
 
@@ -403,7 +442,8 @@ export class Game {
         case 'kill': this.onKill(m); break;
         case 'dmg': if (m.target === this.myId) this.onHurt(m); break;
         case 'leave': this.removeEntity(m.id); break;
-        case 'end': this.endGame(m.winner); break;
+        case 'end': this.endGame(m.winner, m.team ?? null); break;
+        case 'respawn': this.applyRespawn(m); break;
         case 'go': this.state = 'play'; this.countdown = 0; break;
         case 'rl': if (m.id !== this.myId && WEAPONS[m.k]) this.remoteReload(this.ents.get(m.id), m.k, m.r); break;
       }
@@ -454,8 +494,10 @@ export class Game {
     const t = this.ents.get(targetId), a = this.ents.get(attackerId);
     if (!t || !t.alive || this.state !== 'play') return;
     if (a && !a.alive && attackerId !== targetId && !NADES[weaponKey]) return;
+    if (this.teamMode && a && a !== t && a.team === t.team && weaponKey !== 'zone') return; // pas de tir ami
+    if (t.spawnProt > 0 && a !== t) return;    // protection juste après une réapparition
     dmg = clamp(dmg, 0, 200);
-    if (a && a.isBot && !t.isBot) dmg *= 0.7; // les bots font un peu moins mal aux humains
+    if (a && a.isBot && !t.isBot) dmg *= this.botD.dmg; // les bots font un peu moins mal aux humains (selon la difficulté)
     // le gilet pare-balles encaisse d'abord (la zone le traverse)
     if (weaponKey !== 'zone' && t.ar > 0) { const ab = Math.min(t.ar, dmg); t.ar -= ab; dmg -= ab; }
     t.hp -= dmg;
@@ -480,6 +522,7 @@ export class Game {
       const nd = t.isBot || t === this.me ? NADE_KEYS.map(k => t.inv.nades[k]) : (t.nadesR || []);
       NADE_KEYS.forEach((k, i) => { if (nd[i] > 0) this.spawnItem({ kind: 'nade', nade: k, n: nd[i], x: t.x + (i - 1) * 0.55, z: t.z + 0.9 }); });
       if (t.isBot || t === this.me) { t.inv.slots = [null, null]; for (const k of NADE_KEYS) t.inv.nades[k] = 0; }
+      if (this.dm) t.respawnT = 3;
       this.checkEnd();
     }
   }
@@ -488,6 +531,10 @@ export class Game {
     if (m.dmg > 0) {
       sfx.hurt();
       this.hud.damage(m.ax !== undefined ? Math.atan2(m.ax - this.me.x, m.az - this.me.z) : null, this.me.yaw);
+      if (m.ax !== undefined && m.from !== this.myId) {
+        const me = this.me, dx = m.ax - me.x, dz = m.az - me.z;
+        if (Math.hypot(dx, dz) > 1) this.hud.sound(Math.atan2(dx * Math.cos(me.yaw) - dz * Math.sin(me.yaw), -dx * Math.sin(me.yaw) - dz * Math.cos(me.yaw)), 'hurt', 1);
+      }
       this.shake = Math.min(0.4, this.shake + 0.12);
     }
   }
@@ -505,22 +552,34 @@ export class Game {
     if (v && !this.skipRender) { const [pan, d] = this.panAt(v.x, v.z); if (d < 30) sfx.fall(1 - d / 30, pan, d / 40); }
     if (m.killer === this.myId && m.victim !== this.myId) { sfx.kill(); this.kills++; this.hud.centerMsg(`Éliminé : ${v?.name}`, 1500); }
     if (m.victim === this.myId) {
-      this.stats.tEnd ||= performance.now();
+      if (!this.dm) this.stats.tEnd ||= performance.now();
       this.me.inv.slots = [null, null];
       this.syncWeaponVisual(this.me);
       this.myPlace = m.place;
       this.killerName = k && k !== v ? k.name : 'la zone';
       this.spectate = k && k !== v ? k.id : null;
+      if (this.dm) { this.hud.centerMsg('Éliminé ! Réapparition dans 3 s…', 2800); return; }
       this.hud.centerMsg(`Tu es éliminé ! #${m.place}`, 3000);
+      if (!this.teamMode) this.recordRound(false);
+      const teamLeft = this.teamMode && [...this.ents.values()].some(e => e.alive && e.team === this.me.team);
       setTimeout(() => {
-        if (this.running && this.state === 'play') this.hud.showDeath(this.myPlace, this.killerName, this.kills, this.mode, this.statLines());
+        if (this.running && this.state === 'play') this.hud.showDeath(this.myPlace, this.killerName, this.kills, this.mode, this.statLines(), teamLeft);
       }, 2600);
     }
   }
 
   checkEnd() { // hôte
-    if (this.state !== 'play' || this.ents.size < 2) return;
+    if (this.state !== 'play' || this.ents.size < 2 || this.dm) return;
     const alive = [...this.ents.values()].filter(e => e.alive);
+    if (this.teamMode) {
+      const teams = new Set(alive.map(e => e.team));
+      if (teams.size <= 1) {
+        const w = alive[0]?.id ?? null, team = alive[0]?.team ?? null;
+        this.broadcast({ t: 'end', winner: w, team });
+        setTimeout(() => this.endGame(w, team), 50);
+      }
+      return;
+    }
     if (alive.length <= 1) {
       const w = alive[0]?.id ?? null;
       this.broadcast({ t: 'end', winner: w });
@@ -528,17 +587,64 @@ export class Game {
     }
   }
 
-  endGame(winnerId) {
+  endGame(winnerId, team = null) {
     if (this.state === 'end') return;
     this.state = 'end';
     const w = this.ents.get(winnerId);
+    let win = winnerId === this.myId, title = null, text = null;
+    if (this.teamMode) {
+      win = team != null && team === this.me.team;
+      const tn = team != null ? 'L\'équipe ' + TEAM_NAMES[team % TEAM_NAMES.length] : 'Personne';
+      title = win ? '🏆 VICTOIRE D\'ÉQUIPE !' : 'Fin de la partie';
+      text = win ? 'Ton équipe est la dernière en vie !' : `${tn} gagne la partie.`;
+    } else if (this.dm) {
+      // classement aux éliminations
+      const kk = (e) => e === this.me ? Math.max(this.kills, e.kills || 0) : (e.kills || 0);
+      for (const e of this.ents.values()) e.kills = kk(e);
+      const rank = [...this.ents.values()].sort((a, b) => b.kills - a.kills);
+      win = rank[0] === this.me || (rank[0] && rank[0].kills === this.me.kills && this.me.kills > 0);
+      const place = rank.findIndex(e => e === this.me) + 1;
+      title = win ? '🏆 TU GAGNES LE MATCH À MORT !' : 'Fin du match à mort';
+      text = `Vainqueur : ${rank[0]?.name || '?'} (${rank[0]?.kills || 0} élim.). Ta place : #${place}. ` + rank.slice(0, 5).map((e, i) => `${i + 1}. ${e.name} ${e.kills}`).join(' · ');
+    }
+    this.stats.tEnd ||= performance.now();
+    this.recordRound(win);
     setTimeout(() => {
       if (!this.running) return;
-      this.stats.tEnd ||= performance.now();
-      if (winnerId === this.myId) { sfx.kill(); this.hud.showEnd(true, null, this.kills, this.mode, 0, this.statLines()); }
+      if (win) sfx.kill();
+      if (title) this.hud.showEnd(win, null, this.kills, this.mode, 0, this.statLines(), title, text);
+      else if (win) this.hud.showEnd(true, null, this.kills, this.mode, 0, this.statLines());
       else this.hud.showEnd(false, w?.name, this.kills, this.mode, this.myPlace, this.statLines());
     }, 1200);
-    if (winnerId === this.myId) this.hud.centerMsg('🏆 VICTOIRE ROYALE ! 🏆', 4000);
+    if (win) this.hud.centerMsg(this.teamMode ? '🏆 VICTOIRE D\'ÉQUIPE ! 🏆' : this.dm ? '🏆 MEILLEUR SCORE ! 🏆' : '🏆 VICTOIRE ROYALE ! 🏆', 4000);
+  }
+
+  // match à mort : réapparition (hôte), loin des adversaires, avec une arme au hasard
+  hostRespawn(e) {
+    let best = null, bd = -1;
+    for (const sp of this.map.spawns) {
+      let d = 1e9;
+      for (const o of this.ents.values()) if (o.alive && o !== e) d = Math.min(d, (o.x - sp.x) ** 2 + (o.z - sp.z) ** 2);
+      d += Math.random() * 20;
+      if (d > bd) { bd = d; best = sp; }
+    }
+    const roll = rollWeapon();
+    const m = { t: 'respawn', id: e.id, x: best.x, z: best.z, w: [roll.weapon, Math.min(roll.rar, 1)] };
+    this.broadcast(m);
+    this.applyRespawn(m);
+  }
+  applyRespawn(m) {
+    const e = this.ents.get(m.id);
+    if (!e) return;
+    Object.assign(e, { alive: true, hp: 100, ar: 0, healT: 0, respawnT: 0, spawnProt: 1.5, x: m.x, z: m.z, y: 0, tx: m.x, tz: m.z, ty: 0, vy: 0 });
+    if (e.isBot) Object.assign(e.brain, { target: null, path: null, goal: null, lastSeen: null, reactT: 0.5 });
+    if (e === this.me || (this.isHost && e.isBot)) {
+      const w = wstats(m.w[0], m.w[1]);
+      e.inv.slots = [{ key: m.w[0], rar: m.w[1], mag: w.mag, reserve: w.reserve }, null];
+      e.inv.cur = 0; e.inv.reloadT = 0; e.inv.fireCd = 0.3;
+      this.syncWeaponVisual(e);
+    }
+    if (e === this.me) { this.spectate = null; this.hud.centerMsg('De retour au combat !', 1200); }
   }
 
   // ---------------------------------------------------------------- tir
@@ -638,7 +744,7 @@ export class Game {
     const range = w.melee ? w.range + 0.6 : w.range;
     let best = null, bestT = range;
     for (const t of this.ents.values()) {
-      if (t === me || !t.alive) continue;
+      if (t === me || !t.alive || !this.isFoe(me, t)) continue;
       const h = rayVsCharacter(o.x, o.y, o.z, d.x, d.y, d.z, t, bestT);
       if (h && h.t < bestT) { bestT = h.t; best = t; }
     }
@@ -698,6 +804,7 @@ export class Game {
   }
 
   dealHit(attacker, target, dmg, head, wkey) {
+    if (!this.isFoe(attacker, target) && attacker !== target) return;   // coéquipier : rien
     if (attacker === this.me && target !== this.me) {
       const S = this.stats;
       S.dmg += Math.min(dmg, target.hp + (target.ar || 0));
@@ -753,6 +860,14 @@ export class Game {
     const yaw = this.me?.alive ? this.me.yaw : (this.specYaw ?? this.me?.yaw ?? 0);
     return [d > 0.5 ? (dx * Math.cos(yaw) - dz * Math.sin(yaw)) / d * 0.75 : 0, d];
   }
+  // enregistre la partie dans le profil (une seule fois par manche)
+  recordRound(win) {
+    if (this.recorded) return;
+    this.recorded = true;
+    const S = this.stats, sec = ((S.tEnd || performance.now()) - (S.t0 || performance.now())) / 1000;
+    const r = recordGame({ win, kills: this.kills, dmg: S.dmg, sec });
+    this.unlocked = r.newly.map(x => x.name);
+  }
   statLines() {
     const S = this.stats, fav = Object.entries(S.wDmg).sort((a, b) => b[1] - a[1])[0];
     const sec = Math.max(0, Math.round(((S.tEnd || performance.now()) - (S.t0 || performance.now())) / 1000));
@@ -764,6 +879,7 @@ export class Game {
       ['Tirs à la tête', S.heads],
       ['Temps de survie', `${Math.floor(sec / 60)} min ${String(sec % 60).padStart(2, '0')}`],
       ['Arme préférée', fn],
+      ...(this.unlocked.length ? [['🎁 Débloqué', this.unlocked.join(', ')]] : []),
     ];
   }
 
@@ -815,6 +931,7 @@ export class Game {
         dist = Math.min(1, d / 60);
         vol = Math.max(vol, 0.12 * (1 - d / 120));   // un tir s'entend de loin
       }
+      if (e && e !== this.me) this.soundDir(e, 'shot', (W?.quiet || m.sup) ? 18 : 70);
       if (!playGun(W?.sfx, vol * q * (e === this.me ? 0.8 : 1), pan, W?.quiet, dist)) playShot(W?.sound || 'pistol', vol * q);
       // pompe / culasse d'un joueur distant après son tir
       if (W?.cycle && e && e !== this.me && !(this.isHost && e.isBot)) setTimeout(() => this.running && this.gearSound(e, W.cycle), Math.min(320, W.rate * 300));
@@ -1087,6 +1204,19 @@ export class Game {
     const rx = Math.cos(yaw), rz = -Math.sin(yaw);
     const pan = d > 0.5 ? (dx * rx + dz * rz) / d * 0.8 : 0;
     playStep(s, 0.42 * k * (1 - d / 28) ** 1.6, pan);
+    if (d < 16 && !e.crouch) this.soundDir(e, 'step', 16);
+  }
+  // flèche à l'écran vers un bruit (tir, pas)
+  soundDir(e, kind, maxD) {
+    const me = this.me;
+    if (!me?.alive || this.skipRender || !this.isFoe(me, e)) return;
+    const dx = e.x - me.x, dz = e.z - me.z, d = Math.hypot(dx, dz);
+    if (d > maxD || d < 1.2) return;
+    const now = performance.now();
+    if (kind === 'step' && now - (e.sndT || 0) < 450) return;
+    e.sndT = now;
+    const rx = Math.cos(me.yaw), rz = -Math.sin(me.yaw), fx = -Math.sin(me.yaw), fz = -Math.cos(me.yaw);
+    this.hud.sound(Math.atan2(dx * rx + dz * rz, dx * fx + dz * fz), kind, 1 - d / maxD);
   }
 
   updateFx(dt) {
@@ -1150,15 +1280,26 @@ export class Game {
       // spectateur : le doigt / la souris fait tourner la caméra
       this.specYaw = (this.specYaw ?? me.yaw) - look.dx;
       this.specPitch = clamp((this.specPitch ?? -0.3) - look.dy, -1.2, 0.6);
-      if (inp.consume('swap') || inp.consume('jump')) this.nextSpectate();
+      if (inp.consume('swap') || inp.consume('jump') || inp.consume('slot1')) this.nextSpectate(1);
+      if (inp.consume('reload') || inp.consume('slot0')) this.nextSpectate(-1);
     }
 
     if (this.state === 'play' && !this.stats.t0) this.stats.t0 = performance.now();
+    for (const e of this.ents.values()) if (e.spawnProt > 0) e.spawnProt -= dt;
     // --- hôte : bots, zone, envoi de l'état
     if (this.isHost) {
       if (this.state === 'play') {
         for (const e of this.ents.values()) if (e.isBot && e.alive) this.updateBot(e, dt);
         this.updateZone(dt);
+        if (this.dm) {
+          for (const e of this.ents.values()) if (!e.alive && e.respawnT > 0 && (e.respawnT -= dt) <= 0) this.hostRespawn(e);
+          this.dmLeft -= dt;
+          if (this.dmLeft <= 0) {
+            const top = [...this.ents.values()].sort((a, b) => b.kills - a.kills)[0];
+            this.broadcast({ t: 'end', winner: top?.id ?? null });
+            this.endGame(top?.id ?? null);
+          }
+        }
       }
       for (const e of this.ents.values()) {
         if (e.isBot || e === me) continue;
@@ -1308,11 +1449,13 @@ export class Game {
     this.syncWeaponVisual(e);
   }
 
-  nextSpectate() {
-    const alive = [...this.ents.values()].filter(e => e.alive);
+  nextSpectate(dir = 1) {
+    let alive = [...this.ents.values()].filter(e => e.alive && e !== this.me);
+    // en équipes, on regarde d'abord ses coéquipiers
+    if (this.teamMode) { const mates = alive.filter(e => e.team === this.me.team); if (mates.length) alive = mates; }
     if (!alive.length) return;
     const i = alive.findIndex(e => e.id === this.spectate);
-    this.spectate = alive[(i + 1) % alive.length].id;
+    this.spectate = alive[((i < 0 ? (dir > 0 ? -1 : 0) : i) + dir + alive.length) % alive.length].id;
   }
 
   updateCamera(dt) {
@@ -1371,6 +1514,7 @@ export class Game {
   // ---------------------------------------------------------------- zone
   updateZone(dt) {
     const z = this.zone;
+    if (this.dm) { this.healTick(dt); z.left = Math.max(0, this.dmLeft); z.shrinking = false; return; }
     const ph = z.phases[z.phase];
     z.t += dt;
     if (ph) {
@@ -1393,14 +1537,21 @@ export class Game {
         z.from = { ...z.to }; z.to = null; z.phase++; z.t = 0;
       }
     } else { z.shrinking = false; z.left = 0; }
-    // soin progressif (grosse trousse)
+    this.healTick(dt);
+    // dégâts hors zone (plus bas)
+    this.zoneDamage(dt);
+  }
+  // soin progressif (grosse trousse)
+  healTick(dt) {
     for (const e of this.ents.values()) {
       if (!(e.healT > 0)) continue;
       if (!e.alive) { e.healT = 0; continue; }
       const k = Math.min(dt, e.healT); e.healT -= k;
       e.hp = Math.min(100, e.hp + e.healRate * k);
     }
-    // dégâts hors zone
+  }
+  zoneDamage(dt) {
+    const z = this.zone;
     const dps = [2, 4, 7, 10, 15][Math.min(4, z.phase)];
     this.zoneTick = (this.zoneTick || 0) - dt;
     if (this.zoneTick <= 0) {
@@ -1429,9 +1580,9 @@ export class Game {
     B.scanT -= dt;
     if (B.scanT <= 0) {
       B.scanT = 0.25;
-      let best = null, bd = 32;
+      let best = null, bd = this.botD.sight;
       for (const t of this.ents.values()) {
-        if (t === e || !t.alive) continue;
+        if (t === e || !t.alive || !this.isFoe(e, t)) continue;
         const d = Math.hypot(t.x - e.x, t.z - e.z);
         if (d >= bd) continue;
         // champ de vision (sauf très proche)
@@ -1442,7 +1593,7 @@ export class Game {
         best = t; bd = d;
       }
       if (best) {
-        if (B.target !== best.id) { B.reactT = 0.55 + Math.random() * 0.5; B.aimErr = 0.16; }
+        if (B.target !== best.id) { B.reactT = this.botD.react + Math.random() * this.botD.reactR; B.aimErr = this.botD.aim; }
         B.target = best.id; B.seeT = 0;
       } else {
         B.seeT += 0.25;
@@ -1478,7 +1629,7 @@ export class Game {
         if (B.nadeCd <= 0 && B.reactT <= 0 && d > 6 && d < 22) {
           B.nadeCd = 7 + Math.random() * 9;
           const k = inv.nades.frag ? 'frag' : inv.nades.impact ? 'impact' : null;
-          if (k && Math.random() < 0.6) this.botThrow(e, k, tgt.x + (Math.random() - 0.5) * 1.5, tgt.z + (Math.random() - 0.5) * 1.5);
+          if (k && Math.random() < this.botD.nade) this.botThrow(e, k, tgt.x + (Math.random() - 0.5) * 1.5, tgt.z + (Math.random() - 0.5) * 1.5);
         }
         // fumigène pour fuir quand il est blessé
         B.smokeCd -= dt;
@@ -1490,7 +1641,7 @@ export class Game {
             const aimY = tgt.y + (tgt.crouch ? 0.8 : 1.15);
             const dir = new THREE.Vector3(tgt.x - eye.x, aimY - eye.y, tgt.z - eye.z).normalize();
             const yawErr = Math.abs(angleDiff(e.yaw, Math.atan2(-dir.x, -dir.z)));
-            B.aimErr = Math.max(0.05, B.aimErr - dt * 0.06);
+            B.aimErr = Math.max(this.botD.aimMin, B.aimErr - dt * this.botD.aimGain);
             const err = B.aimErr + (d > 20 ? 0.01 : 0);
             dir.x += (Math.random() - 0.5) * 2 * err; dir.y += (Math.random() - 0.5) * err; dir.z += (Math.random() - 0.5) * 2 * err;
             dir.normalize();

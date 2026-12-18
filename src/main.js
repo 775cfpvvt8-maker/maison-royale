@@ -1,6 +1,8 @@
 // Menus, salon multijoueur et boucle principale
 import * as THREE from 'three';
 import { Game, QUALITY } from './game.js';
+import { MAPS } from './map.js';
+import { loadProfile, loadLook, saveLook, COLORS, HATS } from './profile.js';
 import { setAnisotropy } from './textures.js';
 import { Hud } from './hud.js';
 import { Input } from './input.js';
@@ -44,7 +46,11 @@ const settings = {
   map: localStorage.getItem('mr_map') || 'moyenne',
   bots: localStorage.getItem('mr_bots') !== '0',
   botCount: +(localStorage.getItem('mr_botCount') || 5),
+  diff: localStorage.getItem('mr_diff') || 'normal',
+  mode: localStorage.getItem('mr_mode') || 'br',
+  teamSize: +(localStorage.getItem('mr_teamSize') || 2),
 };
+if (!MAPS[settings.map]) settings.map = 'moyenne';
 $('name').value = settings.name;
 
 // ------------------------------------------------ réglages : volumes et sensibilités (sauvegardés)
@@ -67,9 +73,18 @@ const openSettings = (from) => { settingsFrom = from; show('settings'); };
 $('btnSettings').onclick = () => openSettings('menu');
 $('btnSettings2').onclick = () => openSettings('pause');
 $('btnSettingsBack').onclick = () => show(settingsFrom);
+$('btnTuto').onclick = () => { localStorage.removeItem('mr_tuto'); $('btnTuto').textContent = '✅ Le tutoriel sera rejoué à la prochaine partie'; };
 
 function renderMenu() {
   document.querySelectorAll('#mapSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === settings.map));
+  document.querySelectorAll('#diffSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === settings.diff));
+  document.querySelectorAll('#modeSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === settings.mode));
+  document.querySelectorAll('#teamSeg button').forEach(b => b.classList.toggle('on', +b.dataset.v === settings.teamSize));
+  $('teamSeg').classList.toggle('hidden', settings.mode !== 'teams');
+  $('diffField').classList.toggle('off', !settings.bots);
+  localStorage.setItem('mr_diff', settings.diff);
+  localStorage.setItem('mr_mode', settings.mode);
+  localStorage.setItem('mr_teamSize', settings.teamSize);
   $('botsOn').checked = settings.bots;
   $('botCount').textContent = settings.botCount;
   $('botStep').classList.toggle('off', !settings.bots);
@@ -79,6 +94,9 @@ function renderMenu() {
   if (net.kind === 'host') sendLobby();
 }
 document.querySelectorAll('#mapSeg button').forEach(b => b.onclick = () => { settings.map = b.dataset.v; renderMenu(); });
+document.querySelectorAll('#diffSeg button').forEach(b => b.onclick = () => { settings.diff = b.dataset.v; renderMenu(); });
+document.querySelectorAll('#modeSeg button').forEach(b => b.onclick = () => { settings.mode = b.dataset.v; renderMenu(); });
+document.querySelectorAll('#teamSeg button').forEach(b => b.onclick = () => { settings.teamSize = +b.dataset.v; renderMenu(); });
 $('botsOn').onchange = (e) => { settings.bots = e.target.checked; renderMenu(); };
 document.querySelectorAll('#botStep button').forEach(b => b.onclick = () => {
   settings.botCount = Math.max(1, Math.min(MAX_PLAYERS - 1, settings.botCount + +b.dataset.d));
@@ -92,7 +110,8 @@ $('controlsHelp').innerHTML = touch
 function myName() { return (settings.name || 'Joueur').slice(0, 14); }
 
 function show(screen) {
-  for (const id of ['menu', 'join', 'lobby', 'pause', 'settings']) $(id).classList.toggle('hidden', id !== screen);
+  if (screen === 'menu') renderProfile();
+  for (const id of ['menu', 'join', 'lobby', 'pause', 'settings', 'custom']) $(id).classList.toggle('hidden', id !== screen);
 }
 document.querySelectorAll('[data-back]').forEach(b => b.onclick = () => { leaveNet(); show('menu'); });
 
@@ -108,7 +127,7 @@ function leaveNet() {
 
 function buildPlayers(humans, seed) {
   const r = mulberry32(seed);
-  const players = humans.map((p, i) => ({ ...p, color: PLAYER_COLORS[i % PLAYER_COLORS.length], isBot: false }));
+  const players = humans.map((p, i) => ({ ...p, color: p.color >= 0 ? p.color : PLAYER_COLORS[i % PLAYER_COLORS.length], hat: p.hat ?? -1, isBot: false }));
   if (settings.bots) {
     const n = Math.min(settings.botCount, MAX_PLAYERS - players.length);
     for (let i = 0; i < n; i++) {
@@ -118,6 +137,9 @@ function buildPlayers(humans, seed) {
   }
   return players;
 }
+
+// options de la manche : mode de jeu, taille des équipes, difficulté des bots
+const roundOpts = () => ({ game: settings.mode, teamSize: settings.teamSize, diff: settings.diff });
 
 function startGame(opts) {
   initAudio();
@@ -132,8 +154,8 @@ function startGame(opts) {
 $('btnSolo').onclick = () => {
   leaveNet();
   const seed = (Math.random() * 1e9) | 0;
-  const players = buildPlayers([{ id: 'me', name: myName() }], seed);
-  startGame({ mode: 'solo', mapKey: settings.map, seed, players, myId: 'me' });
+  const players = buildPlayers([{ id: 'me', name: myName(), ...loadLook() }], seed);
+  startGame({ mode: 'solo', mapKey: settings.map, seed, players, myId: 'me', ...roundOpts() });
 };
 
 // --- héberger
@@ -145,7 +167,7 @@ $('btnHost').onclick = async () => {
   $('btnStart').disabled = true;
   const host = new HostNet();
   net = { kind: 'host', obj: host };
-  lobbyPlayers = [{ id: 'host', name: myName() }];
+  lobbyPlayers = [{ id: 'host', name: myName(), ...loadLook() }];
   host.onJoin = () => { };
   host.onLeave = (id) => {
     lobbyPlayers = lobbyPlayers.filter(p => p.id !== id);
@@ -154,7 +176,7 @@ $('btnHost').onclick = async () => {
   };
   host.onMessage = (id, m) => {
     if (m.t === 'hello') {
-      if (!lobbyPlayers.some(p => p.id === id)) lobbyPlayers.push({ id, name: String(m.name || 'Joueur').slice(0, 14) });
+      if (!lobbyPlayers.some(p => p.id === id)) lobbyPlayers.push({ id, name: String(m.name || 'Joueur').slice(0, 14), color: COLORS.some(x => x.c === m.color) ? m.color : -1, hat: HATS.some(x => x.id === m.hat) ? m.hat : -1 });
       sendLobby();
       return;
     }
@@ -176,7 +198,7 @@ $('btnHost').onclick = async () => {
 
 function sendLobby() {
   if (net.kind !== 'host') return;
-  const msg = { t: 'lobby', players: lobbyPlayers, map: settings.map, bots: settings.bots ? Math.min(settings.botCount, MAX_PLAYERS - lobbyPlayers.length) : 0 };
+  const msg = { t: 'lobby', players: lobbyPlayers, map: settings.map, mode: settings.mode, teamSize: settings.teamSize, diff: settings.diff, bots: settings.bots ? Math.min(settings.botCount, MAX_PLAYERS - lobbyPlayers.length) : 0 };
   net.obj.broadcast(msg);
   renderLobby(msg, true);
 }
@@ -186,11 +208,12 @@ function renderLobby(msg, isHost) {
   ul.innerHTML = '';
   msg.players.forEach((p, i) => {
     const li = document.createElement('li');
-    li.innerHTML = `<i style="background:#${PLAYER_COLORS[i % 10].toString(16).padStart(6, '0')}"></i>${escapeHtml(p.name)}${i === 0 ? ' 👑' : ''}`;
+    li.innerHTML = `<i style="background:#${(p.color >= 0 ? p.color : PLAYER_COLORS[i % 10]).toString(16).padStart(6, '0')}"></i>${escapeHtml(p.name)}${i === 0 ? ' 👑' : ''}`;
     ul.appendChild(li);
   });
-  const mapLabel = { petite: 'Petite maison', moyenne: 'Maison moyenne', grande: 'Grande maison' }[msg.map];
-  $('lobbyInfo').textContent = `${msg.players.length}/${MAX_PLAYERS} joueurs · ${mapLabel} · ${msg.bots ? msg.bots + ' bots' : 'sans bots'}` + (isHost ? ' (change la carte et les bots dans le menu avant de créer)' : ' · En attente de l\'hôte…');
+  const mapLabel = MAPS[msg.map]?.label || msg.map;
+  const modeLabel = { br: 'Battle royale', teams: `Équipes de ${msg.teamSize || 2}`, dm: 'Match à mort' }[msg.mode || 'br'];
+  $('lobbyInfo').textContent = `${msg.players.length}/${MAX_PLAYERS} joueurs · ${modeLabel} · ${mapLabel} · ${msg.bots ? msg.bots + ' bots (' + (msg.diff || 'normal') + ')' : 'sans bots'}` + (isHost ? ' (change la carte et les bots dans le menu avant de créer)' : ' · En attente de l\'hôte…');
   $('btnStart').classList.toggle('hidden', !isHost);
 }
 
@@ -201,8 +224,9 @@ function hostStartRound() {
   const seed = (Math.random() * 1e9) | 0;
   const players = buildPlayers(lobbyPlayers, seed);
   net.obj.locked = true;
-  for (const p of lobbyPlayers) if (p.id !== 'host') net.obj.send(p.id, { t: 'start', seed, map: settings.map, players, you: p.id });
-  startGame({ mode: 'host', mapKey: settings.map, seed, players, myId: 'host', net: net.obj });
+  const ro = roundOpts();
+  for (const p of lobbyPlayers) if (p.id !== 'host') net.obj.send(p.id, { t: 'start', seed, map: settings.map, players, you: p.id, ro });
+  startGame({ mode: 'host', mapKey: settings.map, seed, players, myId: 'host', net: net.obj, ...ro });
 }
 
 $('btnCopy').onclick = async () => {
@@ -226,7 +250,7 @@ $('btnJoinGo').onclick = async () => {
     if (m.t === 'full') { $('joinStatus').textContent = m.reason; show('join'); return; }
     if (m.t === 'start') {
       settings.lastMap = m.map;
-      startGame({ mode: 'client', mapKey: m.map, seed: m.seed, players: m.players, myId: m.you, net: client });
+      startGame({ mode: 'client', mapKey: m.map, seed: m.seed, players: m.players, myId: m.you, net: client, ...(m.ro || {}) });
       return;
     }
     game.onNet('host', m);
@@ -241,7 +265,7 @@ $('btnJoinGo').onclick = async () => {
   };
   try {
     await client.connect(code);
-    client.send({ t: 'hello', name: myName() });
+    client.send({ t: 'hello', name: myName(), ...loadLook() });
     $('joinStatus').textContent = 'Connecté ! En attente…';
   } catch (e) {
     $('joinStatus').textContent = e.message || 'Connexion impossible.';
@@ -324,7 +348,19 @@ function loop(now) {
 requestAnimationFrame(loop);
 
 // décor animé derrière le menu
-let menuScene = null, menuCam = null, menuT = 0;
+let menuScene = null, menuCam = null, menuT = 0, menuCharClass = null;
+// le personnage du milieu porte ta tenue
+function refreshMenuChar() {
+  if (!menuScene || !menuCharClass) return;
+  const old = menuScene.children.find(o => o.userData.mine);
+  const pos = old ? old.position.clone() : new THREE.Vector3(0, 0, -0.6);
+  if (old) { menuScene.remove(old); old.userData.ch.dispose?.(); }
+  const L = loadLook();
+  const ch = new menuCharClass(L.color >= 0 ? L.color : 0x3d8bff, 0.41, L.hat);
+  ch.setWeapon('shotgun');
+  ch.root.position.copy(pos); ch.root.userData.ch = ch; ch.root.userData.mine = true;
+  menuScene.add(ch.root);
+}
 function renderMenuBackground(dt) {
   if (!menuScene) {
     menuScene = new THREE.Scene();
@@ -335,13 +371,16 @@ function renderMenuBackground(dt) {
     import('./character.js').then(({ Character }) => {
       const cols = [0xff6b35, 0x3d8bff, 0x2ecc71];
       const keys = ['rifle', 'shotgun', 'sniper'];
+      menuCharClass = Character;
       cols.forEach((c, i) => {
-        const ch = new Character(c, i * 0.31 + 0.1);
+        const L = loadLook();
+        const ch = i === 1 ? new Character(L.color >= 0 ? L.color : c, i * 0.31 + 0.1, L.hat) : new Character(c, i * 0.31 + 0.1);
         ch.setWeapon(keys[i]);
         ch.root.position.set((i - 1) * 1.4, 0, -i % 2 * 0.6);
         ch.root.rotation.y = (1 - i) * 0.4;
         menuScene.add(ch.root);
         ch.root.userData.ch = ch;
+        if (i === 1) ch.root.userData.mine = true;
       });
     });
     const floor = new THREE.Mesh(new THREE.CircleGeometry(6, 48), new THREE.MeshStandardMaterial({ color: 0x2a2f45 }));
@@ -357,6 +396,55 @@ function renderMenuBackground(dt) {
 
 function escapeHtml(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 
+// ------------------------------------------------ profil et personnalisation
+function renderProfile() {
+  const p = loadProfile();
+  $('profileBox').innerHTML = p.games ? `<span>🏆 <b>${p.wins}</b> victoire${p.wins > 1 ? 's' : ''}</span><span>💀 <b>${p.kills}</b> élim.</span><span>🎮 <b>${p.games}</b> partie${p.games > 1 ? 's' : ''}</span><span>⭐ record <b>${p.best}</b></span>` : '';
+}
+function renderCustom() {
+  const wins = loadProfile().wins, look = loadLook();
+  $('customInfo').textContent = `${wins} victoire${wins > 1 ? 's' : ''} : gagne des parties pour débloquer d'autres couleurs et couvre-chefs.`;
+  const cg = $('colorGrid'); cg.innerHTML = '';
+  const auto = document.createElement('button');
+  auto.className = 'sw auto' + (look.color < 0 ? ' on' : ''); auto.textContent = 'Auto'; auto.title = 'Couleur attribuée automatiquement';
+  auto.onclick = () => { saveLook({ ...loadLook(), color: -1 }); renderCustom(); refreshMenuChar(); };
+  cg.appendChild(auto);
+  for (const c of COLORS) {
+    const b = document.createElement('button'), locked = c.wins > wins;
+    b.className = 'sw' + (c.c === look.color ? ' on' : '') + (locked ? ' locked' : '');
+    b.style.background = '#' + c.c.toString(16).padStart(6, '0');
+    b.title = locked ? `${c.name} : ${c.wins} victoire${c.wins > 1 ? 's' : ''}` : c.name;
+    if (locked) b.innerHTML = `<small>🔒${c.wins}</small>`;
+    b.onclick = () => { if (locked) return; saveLook({ ...loadLook(), color: c.c }); renderCustom(); refreshMenuChar(); };
+    cg.appendChild(b);
+  }
+  const hg = $('hatGrid'); hg.innerHTML = '';
+  for (const h of HATS) {
+    const b = document.createElement('button'), locked = h.wins > wins;
+    b.className = (h.id === look.hat ? 'on' : '') + (locked ? ' locked' : '');
+    b.textContent = locked ? `🔒 ${h.name} (${h.wins} vict.)` : h.name;
+    b.onclick = () => { if (locked) return; saveLook({ ...loadLook(), hat: h.id }); renderCustom(); refreshMenuChar(); };
+    hg.appendChild(b);
+  }
+}
+$('btnCustom').onclick = () => { renderCustom(); show('custom'); };
+$('btnCustomBack').onclick = () => show('menu');
+
 renderMenu();
+renderProfile();
 // pour les tests automatisés
 window.__game = game;
+
+// ------------------------------------------------ jeu installable (PWA)
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
+}
+let installEvt = null;
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; $('btnInstall').classList.remove('hidden'); });
+window.addEventListener('appinstalled', () => { $('btnInstall').classList.add('hidden'); });
+$('btnInstall').onclick = async () => {
+  if (!installEvt) return;
+  installEvt.prompt();
+  await installEvt.userChoice.catch(() => {});
+  installEvt = null; $('btnInstall').classList.add('hidden');
+};

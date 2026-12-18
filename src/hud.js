@@ -9,6 +9,9 @@ export class Hud {
     this.t = 0;
     this.mm = $('minimap');
     this.mctx = this.mm.getContext('2d');
+    const spec = (d) => (ev) => { ev.preventDefault(); ev.stopPropagation(); this.game?.nextSpectate(d); };
+    $('specPrev').addEventListener('pointerdown', spec(-1));
+    $('specNext').addEventListener('pointerdown', spec(1));
   }
 
   reset(game) {
@@ -99,14 +102,28 @@ export class Hud {
       $('tNade').style.background = nc ? `color-mix(in srgb, ${N.css} 55%, transparent)` : '';
     }
 
-    $('aliveCount').textContent = game.aliveCount();
+    if (game.teamMode) {
+      const teams = new Set([...game.ents.values()].filter(e => e.alive).map(e => e.team));
+      const mates = [...game.ents.values()].filter(e => e.alive && e.team === me.team).length;
+      $('aliveCount').textContent = `${game.aliveCount()} · ${teams.size} équipes · toi+${Math.max(0, mates - (me.alive ? 1 : 0))}`;
+    } else $('aliveCount').textContent = game.aliveCount();
     $('killCount').textContent = game.kills;
+    // barre spectateur
+    this.game = game;
+    const sp = !me.alive && game.state === 'play' && game.ents.get(game.spectate);
+    $('specBar').classList.toggle('hidden', !sp);
+    if (sp) $('specName').textContent = sp.name + (game.teamMode && sp.team === me.team ? ' 🤝' : '');
 
     // zone
     const z = game.zone;
     const outside = Math.hypot(me.x - z.cx, me.z - z.cz) > z.r;
     const zi = $('zoneInfo');
     const left = Math.ceil(z.left || 0);
+    if (game.dm) {
+      const top = [...game.ents.values()].reduce((b, e) => (e.kills || 0) > (b?.kills || 0) ? e : b, null);
+      zi.textContent = game.state === 'countdown' ? '⏳ Préparation' : `⏱ ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}${top && top.kills ? ' · 👑 ' + top.name + ' ' + top.kills : ''}`;
+      zi.classList.remove('danger');
+    } else
     zi.textContent = game.state === 'countdown' ? '⏳ Préparation' : outside && me.alive ? '☠ HORS DE LA ZONE !' : z.shrinking ? `🟣 La zone rétrécit ${left}s` : left > 0 ? `🟣 Zone dans ${left}s` : '🟣 Zone finale';
     zi.classList.toggle('danger', outside && me.alive);
 
@@ -123,6 +140,41 @@ export class Hud {
     } else { hint.style.display = 'none'; tp.classList.remove('show'); }
 
     this.drawMinimap(game);
+    this.tutoTick(game, dt);
+  }
+
+  // tutoriel de la première partie : conseils pas à pas
+  tutoStart(game) {
+    this.tutoI = localStorage.getItem('mr_tuto') ? -1 : 0;
+    this.tutoT = 0;
+    const box = $('tuto');
+    box.classList.toggle('hidden', this.tutoI < 0);
+    $('tutoSkip').onpointerdown = (ev) => { ev.preventDefault(); ev.stopPropagation(); this.tutoEnd(); };
+    if (this.tutoI === 0) { this.tutoX = game.me.x; this.tutoZ = game.me.z; this.tutoShots = game.stats.shots; }
+  }
+  tutoEnd() { this.tutoI = -1; localStorage.setItem('mr_tuto', '1'); $('tuto').classList.add('hidden'); }
+  tutoTick(game, dt) {
+    if (!(this.tutoI >= 0)) return;
+    const me = game.me, touch = game.input.touch;
+    if (!me.alive && game.state === 'play') return this.tutoEnd();
+    const steps = [
+      { t: touch ? '🕹️ Déplace-toi avec le joystick à gauche, regarde en glissant le doigt à droite.' : '🕹️ Déplace-toi avec ZQSD (ou WASD / flèches), regarde avec la souris. Espace = sauter, C = s\'accroupir.',
+        ok: () => game.state === 'play' && Math.hypot(me.x - this.tutoX, me.z - this.tutoZ) > 4 },
+      { t: touch ? '📦 Trouve une arme : ouvre une caisse jaune (carrés jaunes sur la minicarte) avec le bouton OUVRIR.' : '📦 Trouve une arme : ouvre une caisse jaune (carrés jaunes sur la minicarte) avec E.',
+        ok: () => me.inv?.slots?.some(s => s && !WEAPONS[s.key]?.melee) },
+      { t: touch ? '🎯 Vise avec VISER, tire avec TIR. RECHARGER quand le chargeur est vide.' : '🎯 Clic droit pour viser, clic gauche pour tirer, R pour recharger. Molette ou 1/2 pour changer d\'arme.',
+        ok: () => game.stats.shots > this.tutoShots },
+      { t: '❤️ Ramasse soins (rouge/blanc) et gilets pare-balles (bleu). ' + (touch ? '💣 pour lancer une grenade.' : 'G pour lancer une grenade, B pour en changer.'), dur: 9 },
+      { t: '🟣 Reste dans la zone violette : dehors, tu perds de la vie. Bonne chance ! 👑', dur: 7 },
+    ];
+    const st = steps[this.tutoI];
+    if (!st) return this.tutoEnd();
+    $('tutoText').textContent = st.t; $('tutoN').textContent = `${this.tutoI + 1}/${steps.length}`;
+    this.tutoT += dt;
+    if (st.ok ? st.ok() && this.tutoT > 1.5 : this.tutoT > st.dur) {
+      this.tutoI++; this.tutoT = 0; this.tutoShots = game.stats.shots;
+      if (this.tutoI < steps.length) { const b = $('tuto'); b.classList.remove('pop'); void b.offsetWidth; b.classList.add('pop'); }
+    }
   }
 
   drawMinimap(game) {
@@ -152,8 +204,15 @@ export class Hud {
       const [cx, cz] = this.w2m(it.x, it.z);
       ctx.fillRect(cx - 2.5, cz - 2.5, 5, 5); ctx.strokeRect(cx - 2.5, cz - 2.5, 5, 5);
     }
-    // moi
+    // coéquipiers
     const me = game.me;
+    if (game.teamMode) for (const e of game.ents.values()) {
+      if (e === me || !e.alive || e.team !== me.team) continue;
+      const [ex, ez] = this.w2m(e.x, e.z);
+      ctx.beginPath(); ctx.arc(ex, ez, 3.5, 0, Math.PI * 2);
+      ctx.fillStyle = '#4dc3ff'; ctx.fill(); ctx.strokeStyle = '#000'; ctx.stroke();
+    }
+    // moi
     const [mx, mz] = this.w2m(me.x, me.z);
     ctx.save();
     ctx.translate(mx, mz);
@@ -189,6 +248,22 @@ export class Hud {
     this.hmT = setTimeout(() => el.classList.remove('show'), 90);
   }
 
+  // flèche de bruit autour du viseur : a = angle (0 = devant, + = droite)
+  sound(a, kind, k) {
+    const ring = $('sndRing');
+    let el = this.sndPool?.find(x => !x._busy);
+    this.sndPool ||= [];
+    if (!el) { if (this.sndPool.length >= 10) el = this.sndPool.shift(); else el = document.createElement('i'); ring.appendChild(el); }
+    else this.sndPool.splice(this.sndPool.indexOf(el), 1);
+    this.sndPool.push(el);
+    el._busy = true; el.className = kind;
+    el.style.transition = 'none';
+    el.style.transform = `rotate(${a}rad)`;
+    el.style.opacity = String(0.35 + 0.65 * Math.max(0, Math.min(1, k)));
+    clearTimeout(el._t);
+    requestAnimationFrame(() => { el.style.transition = ''; el.style.opacity = '0'; });
+    el._t = setTimeout(() => { el._busy = false; }, kind === 'step' ? 600 : 1000);
+  }
   damage() {
     const el = $('damageFlash');
     el.style.transition = 'none';
@@ -196,13 +271,13 @@ export class Hud {
     requestAnimationFrame(() => { el.style.transition = 'opacity .5s'; el.style.opacity = '0'; });
   }
 
-  showDeath(place, killer, kills, mode, stats) {
-    this.onEndScreen?.({ title: `Éliminé · #${place}`, text: `Éliminé par ${killer}. Tu regardes la suite de la partie.`, stats, canResume: true, mode });
+  showDeath(place, killer, kills, mode, stats, teamLeft = false) {
+    this.onEndScreen?.({ title: teamLeft ? 'Éliminé' : `Éliminé · #${place}`, text: `Éliminé par ${killer}. ${teamLeft ? 'Ton équipe se bat encore : regarde-la !' : 'Tu regardes la suite de la partie.'}`, stats, canResume: true, mode });
   }
-  showEnd(win, winnerName, kills, mode, place, stats) {
+  showEnd(win, winnerName, kills, mode, place, stats, title = null, text = null) {
     this.onEndScreen?.({
-      title: win ? '🏆 VICTOIRE ROYALE !' : 'Fin de la partie',
-      text: win ? 'Tu es le dernier survivant !' : `Vainqueur : ${winnerName || 'personne'}.${place ? ' Ta place : #' + place + '.' : ''}`,
+      title: title || (win ? '🏆 VICTOIRE ROYALE !' : 'Fin de la partie'),
+      text: text || (win ? 'Tu es le dernier survivant !' : `Vainqueur : ${winnerName || 'personne'}.${place ? ' Ta place : #' + place + '.' : ''}`),
       stats: stats || [['Éliminations', kills]],
       canResume: false, mode,
     });

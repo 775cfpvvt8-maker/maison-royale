@@ -27,14 +27,14 @@ function mk(builder, parent, x = 0, y = 0, z = 0) {
 const darker = (c, k = 0.65) => new THREE.Color(c).multiplyScalar(k).getHex();
 
 export class Character {
-  constructor(color, seed = Math.random()) {
+  constructor(color, seed = Math.random(), hat = -1) {
     let s = Math.floor(seed * 1e6) + 7;
     const rnd = () => { s = (s * 16807) % 2147483647; return s / 2147483647; };
     const pick = (arr) => arr[Math.floor(rnd() * arr.length)];
     const skin = pick(SKINS), hairC = pick(HAIRS), shirt = pick(SHIRTS), pants = pick(PANTS);
     const vest = color, vestDark = darker(color, 0.55);
     const boot = 0x1c1a18, sole = 0x0d0d0d, glove = 0x22252a, strap = 0x2a2a2a, metal = 0x8a8f96;
-    const hairStyle = Math.floor(rnd() * 6);
+    const rh = Math.floor(rnd() * 6), hairStyle = hat >= 0 ? hat : rh;  // couvre-chef choisi, sinon au hasard
     const hasPads = rnd() < 0.6, hasPack = rnd() < 0.75;
 
     this.root = new THREE.Group();
@@ -143,6 +143,19 @@ export class Character {
       } else if (hairStyle === 4) { // crête
         b.sphere(0.134, hairC, [0, 0.03, 0.015], [1, 0.7, 1], 14);
         for (let i = 0; i < 5; i++) b.add(new THREE.ConeGeometry(0.03, 0.09, 6), hairC, [0, 0.15 - i * 0.005, -0.08 + i * 0.045], [-0.4 + i * 0.2, 0, 0]);
+      } else if (hairStyle === 6) { // béret
+        b.sphere(0.137, hairC, [0, 0.03, 0.015], [1, 0.72, 1], 14);
+        b.cyl(0.16, 0.15, 0.05, 0x7a1f2b, [0.02, 0.135, 0.01], [0, 0, -0.18], 18);
+        b.sphere(0.018, 0x5a141e, [0.04, 0.17, 0.01], 1, 6);
+      } else if (hairStyle === 7) { // bandana
+        b.sphere(0.137, hairC, [0, 0.05, 0.012], [1, 0.82, 1.02], 16);
+        b.sphere(0.141, 0xb3202a, [0, 0.07, 0.01], [1, 0.62, 1.03], 16);
+        for (const k of [-1, 1]) b.add(roundedBox(0.04, 0.1, 0.02, 0.008), 0xb3202a, [k * 0.03, -0.0, 0.16], [0.3, 0, k * 0.3]);
+      } else if (hairStyle === 8) { // couronne dorée
+        b.sphere(0.137, hairC, [0, 0.05, 0.012], [1, 0.82, 1.02], 16);
+        b.cyl(0.115, 0.11, 0.06, 0xe5b72e, [0, 0.15, 0.01], [0, 0, 0], 16);
+        for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2; b.add(new THREE.ConeGeometry(0.025, 0.07, 6), 0xf2c94c, [Math.sin(a) * 0.105, 0.21, Math.cos(a) * 0.105 + 0.01]); }
+        b.sphere(0.02, 0xd7263d, [0, 0.15, -0.105], 1, 8);
       } else { // queue de cheval
         b.sphere(0.138, hairC, [0, 0.05, 0.012], [1, 0.84, 1.03], 16);
         b.capsule(0.04, 0.12, hairC, [0, -0.04, 0.16], [0.4, 0, 0]);

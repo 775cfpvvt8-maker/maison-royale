@@ -155,3 +155,40 @@ body.touch #center-msg { font-size: 1.2em; top: 22%; }
 #tNadeSel { right: calc(env(safe-area-inset-right) + 270px); bottom: 66px; width: 40px; height: 40px; font-size: 16px; }
 #tNade.empty { opacity: .4; }
 body.touch #nadeBox { display: none; }
+.seg.two-seg { grid-template-columns: 1fr 1fr; margin-top: 6px; }
+#diffField.off { opacity: .35; pointer-events: none; }
+.profile { display: flex; justify-content: center; gap: 6px; flex-wrap: wrap; font-size: .8em; margin: -4px 0 0; }
+.profile:empty { display: none; }
+.profile span { background: #0d0f18; border-radius: 20px; padding: 4px 10px; white-space: nowrap; }
+.profile b { color: #ffb35a; }
+.swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(40px, 1fr)); gap: 6px; }
+.swatches .sw { height: 40px; padding: 0; border-radius: 10px; border: 3px solid transparent; position: relative; }
+.swatches .sw.on { border-color: #fff; box-shadow: 0 0 0 2px #ff7a2f; }
+.swatches .sw.auto { background: #2a3048; font-size: .75em; }
+.swatches .sw.locked { filter: grayscale(.7) brightness(.5); cursor: not-allowed; }
+.swatches .sw small { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: .7em; color: #fff; }
+.hats { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.hats button { padding: 9px 6px; font-size: .85em; }
+.hats button.on { background: #ff7a2f; color: #1a0d00; font-weight: 700; }
+.hats button.locked { opacity: .45; cursor: not-allowed; }
+
+/* indicateurs de bruit (tirs / pas / dégâts) */
+#sndRing { position: absolute; left: 50%; top: 50%; width: 0; height: 0; pointer-events: none; z-index: 4; }
+#sndRing i { position: absolute; left: -20px; top: -150px; width: 40px; height: 24px; transform-origin: 20px 150px; opacity: 0; transition: opacity .9s ease-out;
+  clip-path: polygon(50% 0, 100% 100%, 0 100%); background: #fff; }
+#sndRing i.shot { background: linear-gradient(#ffcf3a, #ff5a2a); }
+#sndRing i.step { background: linear-gradient(#ffffff, #8fb0d8); height: 16px; width: 30px; left: -15px; top: -142px; transform-origin: 15px 142px; }
+#sndRing i.hurt { background: linear-gradient(#ff3a3a, #a00); height: 30px; width: 48px; left: -24px; transform-origin: 24px 150px; }
+/* spectateur */
+#specBar { position: absolute; left: 50%; bottom: 118px; transform: translateX(-50%); display: flex; gap: 10px; align-items: center;
+  background: rgba(10,14,24,.75); padding: 6px 10px; border-radius: 12px; color: #fff; font-size: 15px; z-index: 6; white-space: nowrap; }
+#specBar.hidden { display: none; }
+#specBar button { min-width: 42px; padding: 6px 10px; }
+/* tutoriel */
+#tuto { position: absolute; top: 58px; left: 50%; transform: translateX(-50%); width: min(560px, 86vw); background: rgba(12,18,32,.88);
+  border: 2px solid #ffc23a; border-radius: 14px; padding: 10px 14px 10px; color: #fff; font-size: 15px; z-index: 7; box-shadow: 0 6px 24px #0008; }
+#tuto.hidden { display: none; }
+#tuto small { color: #ffc23a; font-weight: 700; display: block; margin-bottom: 3px; }
+#tuto #tutoSkip { position: absolute; right: 8px; top: 6px; padding: 2px 8px; font-size: 12px; }
+#tuto.pop { animation: tutoPop .35s ease-out; }
+@keyframes tutoPop { from { transform: translateX(-50%) scale(.9); opacity: .3; } }
