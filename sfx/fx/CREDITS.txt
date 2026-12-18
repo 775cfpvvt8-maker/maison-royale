@@ -1,0 +1,10 @@
+Bruitages corps à corps et grenades : enregistrements réels sous licence CC0 1.0 (domaine public).
+- freesound.org (via le projet ValentinDelob/Claude-Of-Duty-Zombie, licence vérifiée par son auteur) :
+  frag = "Grenade Explosion SFX (medium-sized, meaty, realistic)" par unfa (609587)
+  boom2 = "Explosion008" par klangfabrik (337298) + "large explosion 1" par V-ktor (482993)
+  kswing = "Small Knife Whoosh" par Shamewap (389690) ; khit = "body_hit" par insanity54 (276600)
+  kflesh = "Flesh Stabs and Slashes 2" par sillygrizzlies (635049) ; flesh = "VisceralBulletImpacts" par u1769092 (423301)
+  pin = F3ather (725813) + HenKonen (682154) ; throw = denao270 (346373) ; bounce = h2p34 (650573) + HenKonen (682154)
+  wood = LampEight (400654) + dorian.mastin (381617) ; metal1/metal2 = martian (182263), morganpurkis (392975), h2p34 (650573)
+- Ben Burnes, "Micro Pack - Organic Wooshes" (CC0) : swish1, swish2, swish3, slash
+- "100 CC0 wood & metal SFX" (collection lavender-cc0-sounds, CC0) : pan
