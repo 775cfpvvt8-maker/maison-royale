@@ -7,6 +7,7 @@ import { rayVsCharacter, PLAYER_HEIGHT } from './physics.js';
 import { playShot, sfx } from './audio.js';
 import { clamp, angleLerp, angleDiff, mulberry32 } from './util.js';
 import * as T from './textures.js';
+import { ViewModel } from './viewmodel.js';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -122,6 +123,13 @@ export class Game {
     this.me = this.ents.get(this.myId);
     this.me.yaw = Math.atan2(this.me.x, this.me.z); // regarde vers la maison
     this.spectate = null;
+    // vue à la première personne
+    if (this.vm) { this.camera.remove(this.vm.root); this.vm.dispose(); }
+    this.vm = new ViewModel(this.me.color);
+    this.camera.add(this.vm.root);
+    this.camera.rotation.order = 'YXZ';
+    scene.add(this.camera);
+    this.eyeH = EYE;
 
     this.state = 'countdown';
     this.countdown = 3.5;
@@ -456,6 +464,7 @@ export class Game {
     if (slot) slot.mag--;
     e.char.recoil = 1;
     const isMe = e === this.me;
+    if (isMe && this.vm) this.vm.fire();
     const chest = { x: e.x, y: e.y + (e.crouch ? 1.0 : 1.35), z: e.z };
 
     if (w.melee) {
@@ -503,7 +512,7 @@ export class Game {
       }
       if (!firstEnd || p < 3) {
         const fxm = { t: 'fx', w: slot.key, s: [muzzle.x, muzzle.y, muzzle.z].map(v => +v.toFixed(2)), e: [end.x, end.y, end.z].map(v => +v.toFixed(2)), h: hitEnt ? 1 : 0 };
-        this.showShotFx(e.id, fxm, p > 0);
+        this.showShotFx(e.id, fxm, p > 0, isMe && this.vm ? this.vm.muzzleWorld(new THREE.Vector3()) : null);
         if (p === 0 || w.pellets > 1) {
           if (this.mode === 'host') this.net.broadcast({ ...fxm, from: e.id });
           else if (this.mode === 'client' && isMe) this.net.send(fxm);
@@ -544,11 +553,11 @@ export class Game {
   }
 
   // ---------------------------------------------------------------- effets visuels
-  showShotFx(fromId, m, silent) {
+  showShotFx(fromId, m, silent, localStart = null) {
     const e = this.ents.get(fromId);
     if (e && e !== this.me) e.char.recoil = 1;
     if (!silent) playShot(WEAPONS[m.w]?.sound || 'pistol', e ? this.volAt(e) : 0.5);
-    const s = new THREE.Vector3(...m.s), en = new THREE.Vector3(...m.e);
+    const s = localStart || new THREE.Vector3(...m.s), en = new THREE.Vector3(...m.e);
     // traçante
     const len = s.distanceTo(en);
     const geo = new THREE.CylinderGeometry(0.012, 0.012, len, 4, 1, true);
@@ -559,7 +568,7 @@ export class Game {
     this.fx.push({ obj: tr, t: 0, life: 0.08, kind: 'fade' });
     // flash
     const fl = new THREE.Sprite(new THREE.SpriteMaterial({ map: T.radialGlow(), color: 0xffc070, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
-    fl.position.copy(s); fl.scale.setScalar(0.5 + Math.random() * 0.25);
+    fl.position.copy(s); fl.scale.setScalar((0.5 + Math.random() * 0.25) * (localStart ? 0.3 : 1));
     this.scene.add(fl);
     this.fx.push({ obj: fl, t: 0, life: 0.06, kind: 'fade' });
     this.flashLight.position.copy(s); this.flashLight.intensity = 6; this.flashT = 0.06;
@@ -660,7 +669,17 @@ export class Game {
       e.char.root.rotation.y = e.yaw;
       e.char.update(dt, { speed: e.speed, pitch: e.pitch, crouch: e.crouch, onGround: e.onGround, dead: !e.alive, moveAngle: e.moveAngle, fists: !e.weapon });
       if (e.tag) e.tag.visible = e.alive;
-      if (e === me) e.char.root.visible = !(this.input.aim && me.weapon === 'sniper' && me.alive);
+      if (e === me) e.char.root.visible = !me.alive; // à la 1re personne on ne voit pas son propre corps
+    }
+    if (this.vm) {
+      const inv = me.inv, slot = inv.slots[inv.cur];
+      this.vm.setWeapon(me.weapon);
+      const scopedIn = this.input.aim && me.weapon === 'sniper' && this.vm.ads > 0.85;
+      this.vm.update(dt, {
+        aim: this.input.aim, speed: me.speed, onGround: me.onGround, crouch: me.crouch, sprint: this.input.sprint,
+        reload: inv.reloadT > 0 && slot ? 1 - inv.reloadT / WEAPONS[slot.key].reload : -1,
+        yaw: me.yaw, pitch: me.pitch, visible: me.alive && !scopedIn,
+      });
     }
 
     // --- objets : rotation
@@ -776,6 +795,17 @@ export class Game {
     this.camera.aspect = innerWidth / innerHeight;
     this.camera.updateProjectionMatrix();
 
+    if (me.alive) {
+      this.eyeH += ((me.crouch ? 1.12 : EYE) - this.eyeH) * Math.min(1, dt * 12);
+      this.camera.position.set(me.x, me.y + this.eyeH, me.z);
+      this.camera.rotation.set(pitch, yaw, 0, 'YXZ');
+      if (this.shake > 0) {
+        this.camera.rotation.x += (Math.random() - 0.5) * this.shake * 0.05;
+        this.camera.rotation.y += (Math.random() - 0.5) * this.shake * 0.05;
+        this.shake = Math.max(0, this.shake - dt * 1.5);
+      }
+      return;
+    }
     const pivot = tmpV.set(target.x, target.y + (target.crouch ? 1.15 : EYE), target.z);
     const wantDist = scoped ? 0 : aiming ? 1.5 : (me.alive ? 2.6 : 4);
     const side = scoped ? 0 : 0.55;
