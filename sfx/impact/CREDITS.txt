@@ -1,0 +1,5 @@
+Impacts de balles — tous sous licence CC0 1.0 (domaine public).
+- conc1, conc2, wood2, flesh2, flesh3 : enregistrements freesound CC0 traités par le projet
+  "Claude-Of-Duty-Zombie" (ValentinDelob), licence vérifiée son par son dans docs/ASSETS.md.
+- dirt1, dirt2 : impactSoft_heavy_000/002, "Impact Sounds" par Kenney (kenney.nl), CC0.
+- ric1, ric2 : ricochet-1/2, "plinkfx" par Maximilian Feix, sons CC0.

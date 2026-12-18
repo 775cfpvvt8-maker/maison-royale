@@ -8,7 +8,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="description" content="Maison Royale : jeu de battle royale 3D gratuit en ligne, dans une maison. Joue seul contre des bots ou jusqu'à 10 amis, sur téléphone ou ordinateur, sans téléchargement." />
   <title>Maison Royale – Jeu battle royale 3D gratuit en ligne</title>
-  <meta name="claude:search" content="Maison Royale est un jeu de tir battle royale en 3D qui se joue dans une maison générée au hasard. On choisit une petite, moyenne ou grande maison, on ajoute des bots, on ouvre des caisses d'armes (45 armes dont des armes de corps à corps, de Commune à Mythique, et des grenades) et on reste dans la zone qui rétrécit. Jouable au clavier et à la souris ou sur téléphone avec joystick et boutons tactiles." />
+  <meta name="claude:search" content="Maison Royale est un jeu de tir battle royale en 3D qui se joue dans une maison générée au hasard. On choisit une petite, moyenne ou grande maison, on ajoute des bots, on ouvre des caisses d'armes (45 armes dont des armes de corps à corps, de Commune à Mythique, des grenades et des gilets pare-balles), on se soigne avec bandages et trousses, et on reste dans la zone qui rétrécit. Jouable au clavier et à la souris ou sur téléphone avec joystick et boutons tactiles." />
   <meta name="google-site-verification" content="pmDS4JRXmPriT_TxPKP42ymA_xuxkDpWDLG2ErPHMOc" />
   <link rel="canonical" href="https://775cfpvvt8-maker.github.io/maison-royale/" />
   <meta name="robots" content="index, follow" />
@@ -44,14 +44,14 @@
     "offers": { "@type": "Offer", "price": "0", "priceCurrency": "EUR" }
   }
   </script>
-  <script type="module" crossorigin src="./assets/index-CGSp7oGs.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-6hkdX8lI.css">
+  <script type="module" crossorigin src="./assets/index-DQzIUIJE.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-BJNwn_Lc.css">
 </head>
 <body>
   <canvas id="game"></canvas>
   <noscript>
     <h1>Maison Royale – jeu battle royale 3D gratuit</h1>
-    <p>Maison Royale est un jeu de tir battle royale en 3D qui se joue directement dans le navigateur, sur téléphone ou ordinateur. Choisis une petite, moyenne ou grande maison, ouvre des caisses pour trouver 45 armes au hasard (pistolets, mitraillettes, fusils à pompe, fusils d'assaut, mitrailleuses, snipers, couteau, katana, hache…) et des grenades en rareté Commune, Rare, Légendaire ou Mythique, reste dans la zone et sois le dernier survivant. Joue seul contre des bots ou en ligne jusqu'à 10 joueurs avec un code de partie. Active JavaScript pour jouer.</p>
+    <p>Maison Royale est un jeu de tir battle royale en 3D qui se joue directement dans le navigateur, sur téléphone ou ordinateur. Choisis une petite, moyenne ou grande maison, ouvre des caisses pour trouver 45 armes au hasard (pistolets, mitraillettes, fusils à pompe, fusils d'assaut, mitrailleuses, snipers, couteau, katana, hache…) des grenades et des gilets pare-balles en rareté Commune, Rare, Légendaire ou Mythique, soigne-toi avec bandages et trousses, reste dans la zone et sois le dernier survivant. Joue seul contre des bots ou en ligne jusqu'à 10 joueurs avec un code de partie. Active JavaScript pour jouer.</p>
   </noscript>
 
   <!-- ====== MENU ====== -->
@@ -93,6 +93,7 @@
         <button class="big" id="btnHost">Créer une partie</button>
         <button class="big" id="btnJoin">Rejoindre</button>
       </div>
+      <button class="big" id="btnSettings">⚙️ Réglages (son, sensibilité)</button>
       <p class="help" id="controlsHelp"></p>
     </div>
   </div>
@@ -139,7 +140,10 @@
     <div id="feed"></div>
     <div id="center-msg"></div>
     <div id="bottom">
-      <div id="hpWrap"><div id="hpBar"></div><span id="hpText">100</span></div>
+      <div id="bars">
+        <div id="arWrap"><div id="arBar"></div><span id="arText">0</span></div>
+        <div id="hpWrap"><div id="hpBar"></div><span id="hpText">100</span></div>
+      </div>
       <div id="slots"><div class="slot" id="slot0"></div><div class="slot" id="slot1"></div></div>
       <div id="ammo"><b id="ammoMag">-</b><span id="ammoRes"></span></div>
       <div id="nadeBox" title="G : lancer · B : changer"><i id="nadeIcon"></i><b id="nadeCount">0</b><small id="nadeName">Grenade</small></div>
@@ -169,12 +173,39 @@
     <div class="panel">
       <h2 id="pauseTitle">Pause</h2>
       <p id="pauseText"></p>
+      <dl id="pauseStats"></dl>
       <button class="big primary" id="btnResume">Reprendre</button>
       <button class="big" id="btnRestart">Rejouer</button>
       <button class="big" id="btnQuit">Menu principal</button>
-      <label class="field">Sensibilité
-        <input type="range" id="sens" min="0.3" max="3" step="0.1" value="1" />
+      <button class="big" id="btnSettings2">⚙️ Réglages (son, sensibilité)</button>
+    </div>
+  </div>
+
+  <!-- ====== RÉGLAGES ====== -->
+  <div id="settings" class="screen hidden">
+    <div class="panel">
+      <h2>Réglages</h2>
+      <h3 class="sub">🔊 Son</h3>
+      <label class="field slider">Volume général <b id="volMasterV"></b>
+        <input type="range" id="volMaster" min="0" max="100" step="5" />
       </label>
+      <label class="field slider">Armes (tirs, rechargements) <b id="volGunsV"></b>
+        <input type="range" id="volGuns" min="0" max="100" step="5" />
+      </label>
+      <label class="field slider">Bruits de pas <b id="volStepsV"></b>
+        <input type="range" id="volSteps" min="0" max="100" step="5" />
+      </label>
+      <h3 class="sub">🎯 Sensibilité</h3>
+      <label class="field slider">Souris <b id="sensV"></b>
+        <input type="range" id="sens" min="0.2" max="3" step="0.1" />
+      </label>
+      <label class="field slider">Écran tactile <b id="sensTouchV"></b>
+        <input type="range" id="sensTouch" min="0.2" max="3" step="0.1" />
+      </label>
+      <label class="field slider">En visée / lunette <b id="sensAimV"></b>
+        <input type="range" id="sensAim" min="0.2" max="2" step="0.1" />
+      </label>
+      <button class="big primary" id="btnSettingsBack">Retour</button>
     </div>
   </div>
 
