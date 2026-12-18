@@ -1,5 +1,5 @@
 // Interface en jeu (vie, munitions, minicarte, messages)
-import { WEAPONS, RARITIES } from './weapons.js';
+import { WEAPONS, RARITIES, NADES, NADE_KEYS } from './weapons.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -78,8 +78,21 @@ export class Hud {
       }
     }
     const s = inv.slots[inv.cur];
-    $('ammoMag').textContent = s ? (inv.reloadT > 0 ? '…' : s.mag) : '👊';
-    $('ammoRes').textContent = s ? '/ ' + s.reserve : '';
+    const melee = s && WEAPONS[s.key].melee;
+    $('ammoMag').textContent = s ? (melee ? '∞' : inv.reloadT > 0 ? '…' : s.mag) : '👊';
+    $('ammoRes').textContent = s && !melee ? '/ ' + s.reserve : '';
+    // grenades
+    const nk = inv.nadeSel, N = NADES[nk], nc = inv.nades[nk], total = NADE_KEYS.reduce((a, k) => a + inv.nades[k], 0);
+    const nsig = nk + nc + ':' + total;
+    if (nsig !== this.lastNade) {
+      this.lastNade = nsig;
+      const box = $('nadeBox');
+      box.classList.toggle('empty', total === 0);
+      box.style.borderBottomColor = N.css; $('nadeIcon').style.color = N.css;
+      $('nadeCount').textContent = nc; $('nadeName').textContent = N.name;
+      $('tNadeN').textContent = nc; $('tNade').classList.toggle('empty', nc === 0);
+      $('tNade').style.background = nc ? `color-mix(in srgb, ${N.css} 55%, transparent)` : '';
+    }
 
     $('aliveCount').textContent = game.aliveCount();
     $('killCount').textContent = game.kills;

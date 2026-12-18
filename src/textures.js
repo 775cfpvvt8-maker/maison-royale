@@ -404,3 +404,18 @@ export function pineFrond() {
     }
   }).map;
 }
+
+// bouffée de fumée douce (fumigène, explosions)
+export function smokePuff() {
+  return tex('smokePuff', 128, 128, (ctx, w, h) => {
+    for (let i = 0; i < 22; i++) {
+      const a = Math.random() * Math.PI * 2, rr = Math.random() * 26;
+      const x = w / 2 + Math.cos(a) * rr, y = h / 2 + Math.sin(a) * rr, r = 18 + Math.random() * 22;
+      const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+      const v = 200 + Math.floor(Math.random() * 55);
+      g.addColorStop(0, `rgba(${v},${v},${v},.35)`);
+      g.addColorStop(1, `rgba(${v},${v},${v},0)`);
+      ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
+    }
+  }).map;
+}

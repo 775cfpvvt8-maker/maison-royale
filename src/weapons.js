@@ -19,6 +19,7 @@ const BASE = {
   shotgun: { model: 'shotgun', dmg: 13, rate: 0.85,  mag: 6,  reserve: 24,  spread: 0.09,  range: 22,  reload: 2.3, auto: false, pellets: 8, sound: 'shotgun' },
   rifle:   { model: 'rifle',   dmg: 17, rate: 0.115, mag: 30, reserve: 90,  spread: 0.022, range: 90,  reload: 2.0, auto: true,  pellets: 1, sound: 'rifle' },
   lmg:     { model: 'rifle',   dmg: 16, rate: 0.09,  mag: 75, reserve: 150, spread: 0.04,  range: 85,  reload: 3.6, auto: true,  pellets: 1, sound: 'rifle', drum: true, bipod: true },
+  melee:   { model: 'melee',   dmg: 30, rate: 0.5,   mag: Infinity, reserve: 0, spread: 0, range: 2.1, reload: 0, auto: true, pellets: 1, sound: 'punch', melee: true },
   sniper:  { model: 'sniper',  dmg: 85, rate: 1.3,   mag: 5,  reserve: 15,  spread: 0.002, range: 160, reload: 2.6, auto: false, pellets: 1, sound: 'sniper', scope: true, zoom: 0.3, fov: 18 },
 };
 const BLACK = 0x1c1e21, DESERT = 0xb39467, OLIVE = 0x4a5530, WHITE = 0xd9dde1, WOOD = 0x6b4226, STEEL = 0x8a9099, NAVY = 0x283a57, RED = 0x7a1f22;
@@ -65,6 +66,15 @@ const DEFS = [
   ['semisniper','Sniper semi-auto',      'sniper',  { dmg: 60, rate: 0.65, mag: 8, reserve: 24, reload: 2.5, body: STEEL }],
   ['silentsniper','Sniper silencieux',   'sniper',  { dmg: 75, quiet: true, body: DESERT, sup: true }],
   ['hunting',   'Fusil de chasse',       'sniper',  { dmg: 65, rate: 1.0, mag: 5, reserve: 20, body: WOOD, len: 0.95, zoom: 0.4, fov: 26 }],
+  // corps à corps (pas de munitions ; maintenir le tir pour frapper en continu)
+  ['knife',     'Couteau',               'melee',   { dmg: 30, rate: 0.32, range: 1.9, shape: 'knife' }],
+  ['bat',       'Batte de baseball',     'melee',   { dmg: 42, rate: 0.6, range: 2.3, shape: 'bat' }],
+  ['machete',   'Machette',              'melee',   { dmg: 46, rate: 0.5, range: 2.3, shape: 'machete' }],
+  ['katana',    'Katana',                'melee',   { dmg: 55, rate: 0.52, range: 2.7, shape: 'katana' }],
+  ['axe',       'Hache',                 'melee',   { dmg: 66, rate: 0.8, range: 2.3, shape: 'axe' }],
+  ['hammer',    'Marteau de guerre',     'melee',   { dmg: 82, rate: 1.05, range: 2.4, shape: 'hammer' }],
+  ['pan',       'Poêle',                 'melee',   { dmg: 38, rate: 0.55, range: 2.0, shape: 'pan' }],
+  ['crowbar',   'Pied-de-biche',         'melee',   { dmg: 40, rate: 0.48, range: 2.1, shape: 'crowbar' }],
   ['railgun',   'Railgun',               'sniper',  { dmg: 150, rate: 2.2, mag: 3, reserve: 9, reload: 3.5, spread: 0, range: 200, body: WHITE, len: 1.1 }],
 ];
 export const WEAPONS = {};
@@ -90,6 +100,7 @@ export function wstats(key, rar = 0) {
 // puissance approximative (pour les bots)
 export function wscore(key, rar = 0) {
   const w = wstats(key, rar);
+  if (w.melee) return Math.sqrt(w.dmg / w.rate) * 1.3;
   return Math.sqrt(w.dmg * w.pellets / w.rate) * Math.pow(w.range, 0.3);
 }
 
@@ -106,6 +117,38 @@ export function rollRarity() {
 export function rollWeapon() {
   return { weapon: WEAPON_KEYS[Math.floor(rand() * WEAPON_KEYS.length)], rar: rollRarity() };
 }
+// ------------------------------------------------------------------ grenades
+export const NADES = {
+  frag:   { name: 'Grenade',          color: 0x5f7a3a, css: '#9ccc65', fuse: 2.6, dmg: 115, radius: 5.5, max: 6 },
+  impact: { name: 'Grenade à impact', color: 0xff6a2b, css: '#ff8a50', fuse: 6, impact: true, dmg: 85, radius: 4.2, max: 6 },
+  smoke:  { name: 'Fumigène',         color: 0x9aa3ad, css: '#cfd8dc', fuse: 1.6, smoke: true, dmg: 0, radius: 5.5, max: 6 },
+};
+export const NADE_KEYS = Object.keys(NADES);
+export function rollNade() { const x = rand(); return x < 0.5 ? 'frag' : x < 0.75 ? 'impact' : 'smoke'; }
+const nadeGeoCache = {};
+export function nadeGeo(type) {
+  if (nadeGeoCache[type]) return nadeGeoCache[type];
+  const b = new ColorBuilder();
+  const N = NADES[type], dark = 0x2a2d30, steel = 0x9aa0a8;
+  if (type === 'frag') {
+    b.sphere(0.06, N.color, [0, 0, 0], 1.15, 12);
+    for (let i = 0; i < 3; i++) b.cyl(0.062 - Math.abs(i - 1) * 0.014, 0.062 - Math.abs(i - 1) * 0.014, 0.006, 0x3e5224, [0, -0.03 + i * 0.03, 0], [0, 0, 0], 12);
+  } else {
+    b.cyl(0.045, 0.045, 0.13, N.color, [0, 0, 0], [0, 0, 0], 12);
+    b.cyl(0.046, 0.046, 0.025, type === 'smoke' ? 0xffffff : 0xffd54a, [0, 0.02, 0], [0, 0, 0], 12);
+  }
+  b.cyl(0.022, 0.025, 0.035, steel, [0, 0.075, 0], [0, 0, 0], 10);                       // tête
+  b.box(0.018, 0.012, 0.09, dark, [0, 0.075, 0.04], [0.5, 0, 0]);                        // cuillère
+  b.add(new THREE.TorusGeometry(0.018, 0.004, 5, 12), steel, [0.03, 0.09, 0], [0, Math.PI / 2, 0]); // goupille
+  const g = b.build(); g.userData.shared = true;
+  return (nadeGeoCache[type] = g);
+}
+export function nadeMesh(type) {
+  const m = new THREE.Mesh(nadeGeo(type), wMatGet());
+  m.castShadow = true;
+  return m;
+}
+
 export function randomWeaponKey(r) { return WEAPON_KEYS[Math.floor(r() * WEAPON_KEYS.length)]; }
 
 // ------------------------------------------------------------------ modèles 3D détaillés
@@ -116,9 +159,9 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 let wMat = null;
 const wMatGet = () => wMat || (wMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.55 }));
 const geoCache = {};
-const MUZZLE_Z = { pistol: -0.25, smg: -0.44, shotgun: -0.7, rifle: -0.74, sniper: -1.04 };
+const MUZZLE_Z = { melee: -0.45, pistol: -0.25, smg: -0.44, shotgun: -0.7, rifle: -0.74, sniper: -1.04 };
 
-const BARREL_Y = { pistol: 0.075, smg: 0.055, shotgun: 0.085, rifle: 0.07, sniper: 0.07 };
+const BARREL_Y = { melee: 0.0, pistol: 0.075, smg: 0.055, shotgun: 0.085, rifle: 0.07, sniper: 0.07 };
 const MAG_POS = { pistol: [0, -0.03, 0.0], smg: [0, -0.07, -0.13], shotgun: [0, -0.03, -0.12], rifle: [0, -0.09, -0.17], sniper: [0, -0.04, -0.1] };
 export const muzzleZ = (key) => { const W = WEAPONS[key]; return (MUZZLE_Z[W.model] ?? -0.3) * (W.len || 1) - (W.sup ? 0.13 : 0); };
 
@@ -130,6 +173,54 @@ function buildWeaponGeo(key, rar = 0) {
   const RX = [Math.PI / 2, 0, 0];
   const rb = (w, h, d, c, pos, rot, r = 0.008) => b.add(roundedBox(w, h, d, r), c, pos, rot);
   switch (model) {
+    case 'melee': {
+      // poignée à l'origine, lame / tête vers -z
+      const grip = (len, c = rub) => { b.cyl(0.018, 0.018, len, c, [0, 0, 0.04 - len / 2 + 0.06], RX, 8); for (let i = 0; i < 4; i++) b.cyl(0.02, 0.02, 0.008, dark, [0, 0, 0.08 - i * 0.03], RX, 8); };
+      const bladeM = 0xc9ced4, edge = 0xeef2f6;
+      switch (W.shape) {
+        case 'knife':
+          grip(0.13); b.box(0.06, 0.016, 0.02, steel, [0, 0, -0.03]);
+          b.box(0.008, 0.035, 0.2, bladeM, [0, 0.005, -0.14]); b.box(0.009, 0.008, 0.2, edge, [0, -0.012, -0.14]);
+          b.box(0.008, 0.02, 0.04, bladeM, [0, -0.002, -0.255], [0.5, 0, 0]);
+          break;
+        case 'machete':
+          grip(0.14, wood); b.box(0.05, 0.02, 0.02, steel, [0, 0, -0.035]);
+          b.box(0.008, 0.06, 0.4, bladeM, [0, 0.012, -0.24]); b.box(0.009, 0.01, 0.4, edge, [0, -0.02, -0.24]);
+          b.box(0.008, 0.07, 0.06, bladeM, [0, 0.018, -0.44], [0.3, 0, 0]);
+          break;
+        case 'katana':
+          grip(0.24, 0x1b1b2a); for (let i = 0; i < 6; i++) b.box(0.042, 0.042, 0.008, 0xe9e1c8, [0, 0, 0.12 - i * 0.04], [0, 0, 0.785]);
+          b.cyl(0.045, 0.045, 0.012, 0xc9a43a, [0, 0, -0.09], RX, 12);
+          b.box(0.008, 0.03, 0.62, bladeM, [0, 0.008, -0.41]); b.box(0.009, 0.007, 0.62, edge, [0, -0.01, -0.41]);
+          b.box(0.008, 0.028, 0.05, bladeM, [0, 0.0, -0.73], [0.4, 0, 0]);
+          break;
+        case 'bat':
+          b.cyl(0.02, 0.022, 0.2, rub, [0, 0, 0.0], RX, 10); b.cyl(0.028, 0.028, 0.02, wood, [0, 0, 0.1], RX, 10);
+          b.cyl(0.022, 0.042, 0.3, wood, [0, 0, -0.25], RX, 12); b.cyl(0.042, 0.042, 0.18, wood, [0, 0, -0.49], RX, 12);
+          b.sphere(0.042, wood, [0, 0, -0.58], 1, 10);
+          break;
+        case 'axe':
+          b.cyl(0.02, 0.022, 0.6, wood, [0, 0, -0.2], RX, 10); grip(0.12);
+          b.box(0.02, 0.06, 0.06, dark, [0, 0, -0.46]);
+          b.box(0.014, 0.17, 0.09, steel, [0, 0.07, -0.46]); b.box(0.016, 0.02, 0.11, edge, [0, 0.16, -0.46]);
+          break;
+        case 'hammer':
+          b.cyl(0.022, 0.024, 0.62, dark, [0, 0, -0.22], RX, 10); grip(0.14);
+          b.add(roundedBox(0.09, 0.09, 0.18, 0.01), steel, [0, 0.0, -0.53], [0, 0, 0]);
+          b.box(0.1, 0.1, 0.02, dark, [0, 0, -0.45]); b.box(0.1, 0.1, 0.02, dark, [0, 0, -0.61]);
+          break;
+        case 'pan':
+          grip(0.16, rub); b.cyl(0.012, 0.012, 0.14, steel, [0, 0, -0.08], RX, 8);
+          b.cyl(0.13, 0.11, 0.035, 0x2a2a2a, [0, 0, -0.27], [0, 0, 0], 20); b.cyl(0.115, 0.115, 0.005, 0x4a4a4a, [0, 0.016, -0.27], [0, 0, 0], 20);
+          break;
+        case 'crowbar':
+          b.cyl(0.014, 0.014, 0.55, 0xb3262a, [0, 0, -0.18], RX, 8);
+          b.cyl(0.014, 0.014, 0.1, 0xb3262a, [0, 0.04, -0.47], [0.9, 0, 0], 8); b.box(0.03, 0.006, 0.03, steel, [0, 0.08, -0.5]);
+          b.cyl(0.014, 0.014, 0.08, 0xb3262a, [0, -0.03, 0.12], [-0.6, 0, 0], 8);
+          break;
+      }
+      break;
+    }
     case 'pistol':
       rb(0.045, 0.05, 0.2, mid, [0, 0.075, -0.07]);            // culasse
       for (let i = 0; i < 5; i++) b.box(0.047, 0.035, 0.005, dark, [0, 0.08, 0.0 - i * 0.012]); // stries
@@ -210,7 +301,8 @@ function buildWeaponGeo(key, rar = 0) {
   if (W.bipod) for (const sx of [-0.035, 0.035]) x.box(0.01, 0.16, 0.01, dark, [sx, by - 0.09, mz * 0.78], [0.35, 0, sx * 6]);
   if (W.scope && model === 'rifle') { x.cyl(0.026, 0.026, 0.22, dark, [0, 0.175, -0.12], RX, 12); x.cyl(0.032, 0.026, 0.05, dark, [0, 0.175, -0.25], RX, 12); x.cyl(0.03, 0.03, 0.004, 0x4fa3ff, [0, 0.175, -0.276], RX, 12); }
   // marquage de rareté : bandes colorées sur la carcasse (plus nombreuses quand la rareté monte)
-  for (let i = 0; i <= rar; i++) x.box(0.066 + (model === 'pistol' ? -0.016 : 0), 0.012, 0.014, acc, [0, by + (model === 'pistol' ? 0.0 : -0.01), -0.05 * L - i * 0.03]);
+  if (model === 'melee') for (let i = 0; i <= rar; i++) x.cyl(0.023, 0.023, 0.012, acc, [0, 0, 0.1 - i * 0.03], RX, 10);
+  else for (let i = 0; i <= rar; i++) x.box(0.066 + (model === 'pistol' ? -0.016 : 0), 0.012, 0.014, acc, [0, by + (model === 'pistol' ? 0.0 : -0.01), -0.05 * L - i * 0.03]);
   const extra = x.build();
   const geo = mergeGeometries([base, extra]) || base;
   base.dispose(); extra.dispose();
@@ -312,6 +404,11 @@ export function pickupModel(item) {
     w.position.y = 0.35;
     g.add(w);
     color = (RARITIES[item.rar || 0] || RARITIES[0]).color;
+  } else if (item.kind === 'nade') {
+    const holder = new THREE.Group();
+    for (let i = 0; i < Math.min(3, item.n || 1); i++) { const m = nadeMesh(item.nade); m.scale.setScalar(1.8); m.position.set((i - 0.5) * 0.16, 0.2, (i % 2) * 0.08); holder.add(m); }
+    g.add(holder);
+    color = NADES[item.nade]?.color ?? 0x88aa55;
   } else {
     const m = new THREE.Mesh(pickupGeos()[item.kind === 'med' ? 'med' : 'ammo'], wMatGet());
     m.castShadow = true;

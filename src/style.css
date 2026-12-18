@@ -129,3 +129,15 @@ body.touch #center-msg { font-size: 1.2em; top: 22%; }
   .seg button { padding: 7px 4px; }
   .field:has(> .seg) { display: grid; grid-template-columns: 76px 1fr; align-items: center; }
 }
+
+/* grenades */
+#nadeBox { background: rgba(0,0,0,.5); border-radius: 8px; padding: 4px 10px; display: flex; align-items: center; gap: 6px; min-width: 70px; cursor: pointer; border-bottom: 3px solid #9ccc65; }
+#nadeBox.empty { opacity: .45; }
+#nadeIcon { width: 14px; height: 18px; border-radius: 7px 7px 6px 6px; background: currentColor; display: inline-block; box-shadow: inset -3px -3px 0 rgba(0,0,0,.3); }
+#nadeBox b { font-size: 1.4em; }
+#nadeBox small { font-size: .62em; opacity: .85; max-width: 64px; line-height: 1.05; }
+#tNade { right: calc(env(safe-area-inset-right) + 198px); bottom: 18px; width: 58px; height: 58px; font-size: 15px; line-height: 1.05; background: rgba(90,120,50,.55); }
+#tNade span { font-size: 12px; font-weight: 700; }
+#tNadeSel { right: calc(env(safe-area-inset-right) + 270px); bottom: 66px; width: 40px; height: 40px; font-size: 16px; }
+#tNade.empty { opacity: .4; }
+body.touch #nadeBox { display: none; }

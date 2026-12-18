@@ -73,8 +73,9 @@ export class ViewModel {
   update(dt, s) {
     this.root.visible = s.visible;
     const k = Math.min(1, dt * 12);
-    this.ads += ((s.aim && this.key ? 1 : 0) - this.ads) * Math.min(1, dt * 16);
-    this.kick = Math.max(0, this.kick - dt * (this.key ? 9 : 5));
+    const melee = this.key === 'melee';
+    this.ads += ((s.aim && this.key && !melee ? 1 : 0) - this.ads) * Math.min(1, dt * 16);
+    this.kick = Math.max(0, this.kick - dt * (melee ? 3.2 : this.key ? 9 : 5));
     this.swapT = Math.max(0, this.swapT - dt * 3.5);
     const moving = s.onGround && s.speed > 0.5;
     this.bobT += dt * (moving ? s.speed * 1.9 : 1.2);
@@ -95,9 +96,9 @@ export class ViewModel {
     x += Math.sin(this.bobT) * 0.012 * bobA + this.swayX * 0.4 * sw;
     y += -Math.abs(Math.cos(this.bobT)) * 0.014 * bobA + this.swayY * 0.4 * sw - this.swapT * 0.25;
     if (s.sprint && moving && !s.aim) { x += 0.04; y -= 0.04; }
-    z += this.kick * (this.key === 'sniper' || this.key === 'shotgun' ? 0.09 : 0.045);
+    if (!melee) z += this.kick * (this.key === 'sniper' || this.key === 'shotgun' ? 0.09 : 0.045);
     this.rig.position.set(x, y, z);
-    let rx = this.kick * (this.key ? 0.12 : 0) + this.swapT * -0.6, rz = 0, ry = this.swayX * sw;
+    let rx = (melee ? 0 : this.kick * (this.key ? 0.12 : 0)) + this.swapT * -0.6, rz = 0, ry = this.swayX * sw;
     if (s.sprint && moving && !s.aim) { ry += 0.5; rz += 0.25; rx -= 0.1; }
     // rechargement : l'arme s'incline et descend
     if (s.reload >= 0) {
@@ -106,7 +107,19 @@ export class ViewModel {
     }
     this.rig.rotation.set(rx, ry, rz);
 
-    if (this.key) {
+    if (melee) {
+      // arme blanche : lame vers le haut, coup en diagonale
+      const p = 1 - this.kick, sw2 = this.kick > 0 ? Math.sin(Math.min(1, p * 1.15) * Math.PI) : 0;
+      const wind = this.kick > 0.85 ? (this.kick - 0.85) / 0.15 : 0;
+      this.gunHolder.position.set(-0.24 * sw2, 0.07 * sw2 + 0.03 * wind, -0.1 * sw2);
+      this.gunHolder.rotation.set(1.05 - 1.1 * sw2 + 0.35 * wind, 0.95 * sw2, 0.35 - 1.35 * sw2);
+      // la main droite suit la poignée
+      this.armR.position.set(0.0, -0.02, 0.07).applyEuler(this.gunHolder.rotation).add(this.gunHolder.position);
+      this.armR.rotation.set(0.35 - 0.3 * sw2, 0.3 + 0.5 * sw2, -0.1);
+      this.rig.position.y += 0.07; this.rig.position.x -= 0.02;
+      this.armL.position.set(-0.45, -0.35, 0.2); this.armL.rotation.set(0.2, -0.3, 0.3);
+    } else if (this.key) {
+      this.gunHolder.rotation.set(0, 0, 0);
       this.gunHolder.position.set(0, 0, 0);
       // main droite sur la poignée, main gauche sous le garde-main
       const fore = this.key === 'pistol' ? -0.02 : this.key === 'smg' ? -0.2 : -0.3;

@@ -2,9 +2,9 @@
 import * as THREE from 'three';
 import { generateMap } from './map.js';
 import { Character, nameTag } from './character.js';
-import { WEAPONS, FIST, RARITIES, pickupModel, wstats, wscore, rollWeapon } from './weapons.js';
+import { WEAPONS, FIST, RARITIES, NADES, NADE_KEYS, pickupModel, wstats, wscore, rollWeapon, rollNade, nadeMesh } from './weapons.js';
 import { rayVsCharacter, PLAYER_HEIGHT } from './physics.js';
-import { playShot, sfx } from './audio.js';
+import { playShot, playBoom, playHiss, playSwing, sfx } from './audio.js';
 import { clamp, angleLerp, angleDiff, mulberry32 } from './util.js';
 import * as T from './textures.js';
 import { ViewModel } from './viewmodel.js';
@@ -25,7 +25,7 @@ export const QUALITY = {
 
 const SNAP_RATE = 1 / 15, SEND_RATE = 1 / 20;
 const EYE = 1.55;
-const tmpV = new THREE.Vector3(), tmpV2 = new THREE.Vector3();
+const tmpV = new THREE.Vector3(), tmpV2 = new THREE.Vector3(), tmpV3 = new THREE.Vector3(), tmpV4 = new THREE.Vector3();
 
 // distance le long du rayon jusqu'à une boîte {x0,y0,z0,x1,y1,z1}, ou null
 function rayAABB(o, d, b) {
@@ -49,6 +49,7 @@ export class Game {
     this.q = QUALITY.moyen;
     this.running = false;
     this.fx = [];
+    this.nadeProj = []; this.smokes = []; this.nadeSeq = 0;
   }
 
   // opts : {mode:'solo'|'host'|'client', mapKey, seed, players:[{id,name,color,isBot}], myId, net}
@@ -194,6 +195,7 @@ export class Game {
       this.scene = null;
     }
     this.fx = [];
+    this.nadeProj = []; this.smokes = []; this.nadeSeq = 0;
   }
 
   // ---------------------------------------------------------------- entités
@@ -205,13 +207,13 @@ export class Game {
       x: p.x, y: 0, z: p.z, vy: 0, yaw: Math.random() * Math.PI * 2, pitch: 0,
       hp: 100, alive: true, crouch: false, onGround: true, speed: 0, moveAngle: 0, weapon: null, kills: 0,
       char, tx: p.x, ty: 0, tz: p.z, tyaw: 0,
-      inv: { slots: [null, null], cur: 0, reloadT: 0, fireCd: 0 },
+      inv: { slots: [null, null], cur: 0, reloadT: 0, fireCd: 0, nades: { frag: 0, impact: 0, smoke: 0 }, nadeSel: 'frag', nadeCd: 0 },
     };
     if (p.id !== this.myId) {
       e.tag = nameTag(p.name, p.color);
       char.root.add(e.tag);
     }
-    if (e.isBot) e.brain = { path: null, pathT: 0, target: null, seeT: 0, reactT: 0, strafe: 1, strafeT: 0, goal: null, stuckT: 0, lx: e.x, lz: e.z, scanT: Math.random() * 0.3, aimErr: 0 };
+    if (e.isBot) e.brain = { path: null, pathT: 0, target: null, seeT: 0, reactT: 0, strafe: 1, strafeT: 0, goal: null, stuckT: 0, lx: e.x, lz: e.z, scanT: Math.random() * 0.3, aimErr: 0, nadeCd: 3 + Math.random() * 5, smokeCd: 0 };
     this.ents.set(p.id, e);
     return e;
   }
@@ -253,7 +255,7 @@ export class Game {
   spawnItem(data) { // hôte uniquement
     const it = { id: this.nextItemId++, ...data };
     this.addItem(it);
-    this.broadcast({ t: 'item', it: { id: it.id, kind: it.kind, weapon: it.weapon, rar: it.rar, mag: it.mag, reserve: it.reserve, x: it.x, z: it.z } });
+    this.broadcast({ t: 'item', it: { id: it.id, kind: it.kind, weapon: it.weapon, rar: it.rar, nade: it.nade, n: it.n, mag: it.mag, reserve: it.reserve, x: it.x, z: it.z } });
   }
 
   nearestItem(e, maxD = 1.7) {
@@ -276,7 +278,7 @@ export class Game {
     if (!e || !it || !e.alive) return;
     if ((it.x - e.x) ** 2 + (it.z - e.z) ** 2 > 3.5 * 3.5) return;
     if (it.kind === 'med') e.hp = Math.min(100, e.hp + 50);
-    const data = { kind: it.kind, weapon: it.weapon, rar: it.rar, mag: it.mag, reserve: it.reserve };
+    const data = { kind: it.kind, weapon: it.weapon, rar: it.rar, nade: it.nade, n: it.n, mag: it.mag, reserve: it.reserve };
     this.removeItem(itemId);
     this.broadcast({ t: 'take', id: itemId, by: entId, d: data });
     if (it.kind === 'crate') {
@@ -287,6 +289,8 @@ export class Game {
         const roll = rollWeapon(), s = i ? 0.38 : -0.38;
         this.spawnItem({ kind: 'weapon', weapon: roll.weapon, rar: roll.rar, x: it.x + fx * 0.78 + sx * s, z: it.z + fz * 0.78 + sz * s });
       }
+      // bonus : des grenades une fois sur deux
+      if (Math.random() < 0.5) this.spawnItem({ kind: 'nade', nade: rollNade(), n: 2, x: it.x + fx * 1.25, z: it.z + fz * 1.25 });
     }
     this.applyTake(entId, data);
   }
@@ -314,10 +318,18 @@ export class Game {
       inv.fireCd = 0.25;
       if (e === this.me) { const R = RARITIES[rar]; if (rar >= 2) sfx.rare(rar); else sfx.pickup(); this.hud.toast(`${w.name} <b style="color:${R.css}">${R.name}</b> ramassé`); }
     } else if (d.kind === 'ammo') {
-      for (const s of inv.slots) if (s) s.reserve += wstats(s.key, s.rar).mag * 2;
+      for (const s of inv.slots) if (s && !WEAPONS[s.key].melee) s.reserve += wstats(s.key, s.rar).mag * 2;
       if (e === this.me) { sfx.pickup(); this.hud.toast('Munitions +'); }
     } else if (d.kind === 'med') {
       if (e === this.me) { sfx.heal(); this.hud.toast('+50 PV'); }
+    } else if (d.kind === 'nade') {
+      const N = NADES[d.nade];
+      if (N) {
+        inv.nades[d.nade] = Math.min(N.max, inv.nades[d.nade] + (d.n || 1));
+        if (!inv.nades[inv.nadeSel]) inv.nadeSel = d.nade;
+        if (e === this.me) { sfx.pickup(); this.hud.toast(`<b style="color:${N.css}">${N.name}</b> ×${d.n || 1}`); }
+      }
+      return;
     } else if (d.kind === 'crate') {
       if (e === this.me) this.hud.toast('Caisse ouverte : 2 armes !');
       return;
@@ -350,12 +362,13 @@ export class Game {
         case 'st':
           if (!e.alive) break;
           e.tx = m.x; e.ty = m.y; e.tz = m.z; e.tyaw = m.yaw; e.pitch = m.pitch; e.crouch = m.c; e.weapon = m.w; e.wr = m.wr || 0;
-          e.speed = m.s; e.moveAngle = m.ma; e.onGround = m.g; e.invKeys = m.inv;
+          e.speed = m.s; e.moveAngle = m.ma; e.onGround = m.g; e.invKeys = m.inv; e.nadesR = m.nd;
           e.char.setWeapon(m.w, e.wr);
           break;
         case 'hit': this.applyDamage(from, m.target, m.dmg, m.head, m.w); break;
         case 'fx': this.showShotFx(from, m); this.broadcast({ ...m, from }); break;
         case 'glass': this.breakWindow(m.i, true, m.d ? new THREE.Vector3(...m.d) : null); this.broadcast(m); break;
+        case 'nade': if (m.by === from) { this.spawnNadeProj(m, false); this.broadcast(m); } break;
         case 'pick': this.hostPickup(from, m.id); break;
         case 'drop': this.spawnItem(m.d); break;
       }
@@ -363,6 +376,7 @@ export class Game {
       switch (m.t) {
         case 'snap': this.applySnap(m); break;
         case 'fx': if (m.from !== this.myId) this.showShotFx(m.from, m); break;
+        case 'nade': if (m.by !== this.myId) this.spawnNadeProj(m, false); break;
         case 'glass': this.breakWindow(m.i, true, m.d ? new THREE.Vector3(...m.d) : null); break;
         case 'take': this.removeItem(m.id); this.applyTake(m.by, m.d); break;
         case 'item': this.addItem(m.it); break;
@@ -417,7 +431,7 @@ export class Game {
   applyDamage(attackerId, targetId, dmg, head, weaponKey) { // hôte
     const t = this.ents.get(targetId), a = this.ents.get(attackerId);
     if (!t || !t.alive || this.state !== 'play') return;
-    if (a && !a.alive && attackerId !== targetId) return;
+    if (a && !a.alive && attackerId !== targetId && !NADES[weaponKey]) return;
     dmg = clamp(dmg, 0, 200);
     if (a && a.isBot && !t.isBot) dmg *= 0.7; // les bots font un peu moins mal aux humains
     t.hp -= dmg;
@@ -436,7 +450,9 @@ export class Game {
       // butin
       keys.forEach(([k, rr], i) => this.spawnItem({ kind: 'weapon', weapon: k, rar: rr, x: t.x + (i ? 0.7 : -0.7), z: t.z + 0.3 }));
       this.spawnItem({ kind: 'med', x: t.x, z: t.z - 0.6 });
-      if (t.isBot || t === this.me) t.inv.slots = [null, null];
+      const nd = t.isBot || t === this.me ? NADE_KEYS.map(k => t.inv.nades[k]) : (t.nadesR || []);
+      NADE_KEYS.forEach((k, i) => { if (nd[i] > 0) this.spawnItem({ kind: 'nade', nade: k, n: nd[i], x: t.x + (i - 1) * 0.55, z: t.z + 0.9 }); });
+      if (t.isBot || t === this.me) { t.inv.slots = [null, null]; for (const k of NADE_KEYS) t.inv.nades[k] = 0; }
       this.checkEnd();
     }
   }
@@ -451,7 +467,7 @@ export class Game {
 
   onKill(m) {
     const k = this.ents.get(m.killer), v = this.ents.get(m.victim);
-    const wn = m.w ? (WEAPONS[m.w]?.name || 'poings') : 'la zone';
+    const wn = m.w ? (WEAPONS[m.w]?.name || NADES[m.w]?.name || 'poings') : 'la zone';
     if (v) { v.alive = false; v.hp = 0; }
     if (m.killer === m.victim || !k) this.hud.feed(`💀 ${v?.name || '?'} a été éliminé par ${m.w === 'zone' ? 'la zone' : wn}`);
     else this.hud.feed(`<b style="color:#${new THREE.Color(k.color).getHexString()}">${k.name}</b> 🔫 ${v?.name || '?'} <small>(${wn})</small>`);
@@ -512,14 +528,15 @@ export class Game {
     const chest = { x: e.x, y: e.y + (e.crouch ? 1.0 : 1.35), z: e.z };
 
     if (w.melee) {
-      playShot('punch', this.volAt(e));
+      if (slot) playSwing(isMe ? 1 : this.volAt(e)); else playShot('punch', this.volAt(e));
       for (const t of this.ents.values()) {
         if (t === e || !t.alive) continue;
         const dx = t.x - e.x, dz = t.z - e.z, d = Math.hypot(dx, dz);
         if (d > w.range) continue;
         const fx = -Math.sin(e.yaw), fz = -Math.cos(e.yaw);
         if ((dx * fx + dz * fz) / (d || 1) < 0.5) continue;
-        this.dealHit(e, t, w.dmg, false, null);
+        if (slot) playShot('punch', this.volAt(e));
+        this.dealHit(e, t, w.dmg, false, slot ? slot.key : null);
         break;
       }
       return true;
@@ -588,7 +605,7 @@ export class Game {
       const h = rayVsCharacter(o.x, o.y, o.z, d.x, d.y, d.z, t, bestT);
       if (h && h.t < bestT) { bestT = h.t; best = t; }
     }
-    if (!best) return null;
+    if (!best || this.smokeBlocks(o.x, o.z, best.x, best.z)) return null;
     const wall = this.map.phys.raycast(o.x, o.y, o.z, d.x, d.y, d.z, bestT);
     return wall.dist < bestT - 0.05 ? null : best;
   }
@@ -704,6 +721,193 @@ export class Game {
     this.fx.push({ obj: p, t: 0, life: 0.3, kind: 'puff' });
   }
 
+  // ---------------------------------------------------------------- grenades
+  cycleNade(e) {
+    const inv = e.inv, i0 = NADE_KEYS.indexOf(inv.nadeSel);
+    for (let k = 1; k <= NADE_KEYS.length; k++) {
+      const key = NADE_KEYS[(i0 + k) % NADE_KEYS.length];
+      if (inv.nades[key] > 0) { inv.nadeSel = key; return; }
+    }
+  }
+  playerThrow(me) {
+    const inv = me.inv;
+    if (inv.nadeCd > 0) return;
+    if (!inv.nades[inv.nadeSel]) this.cycleNade(me);
+    const k = inv.nadeSel;
+    if (!inv.nades[k]) { if (me === this.me) this.hud.toast('Pas de grenade'); return; }
+    const dir = this.camera.getWorldDirection(new THREE.Vector3());
+    const eye = this.camera.position;
+    let off = 0.5;
+    const hit = this.map.phys.raycast(eye.x, eye.y, eye.z, dir.x, dir.y, dir.z, off + 0.15);
+    if (hit.dist < off + 0.15) off = Math.max(0, hit.dist - 0.15);
+    const p = eye.clone().addScaledVector(dir, off); p.y -= 0.1;
+    const v = dir.clone().multiplyScalar(15.5); v.y += 3.2;
+    this.throwNade(me, k, p, v);
+    if (this.vm) this.vm.swapT = 0.9;
+  }
+  botThrow(e, k, tx, tz) {
+    const eye = new THREE.Vector3(e.x, e.y + EYE, e.z);
+    const dx = tx - e.x, dz = tz - e.z, d = Math.hypot(dx, dz) || 1;
+    const T = 0.55 + d / 17, G = 18;
+    const v = new THREE.Vector3(dx / T, (0.1 - EYE + 0.5 * G * T * T) / T, dz / T);
+    const p = eye.clone().add(new THREE.Vector3(dx / d * 0.45, 0, dz / d * 0.45));
+    if (!this.map.phys.lineOfSight(eye.x, eye.y, eye.z, p.x, p.y, p.z)) return;
+    e.yaw = Math.atan2(-dx, -dz);
+    this.throwNade(e, k, p, v);
+  }
+  throwNade(e, k, p, v) {
+    const inv = e.inv;
+    if (!inv.nades[k]) return;
+    inv.nades[k]--;
+    inv.nadeCd = 0.8;
+    const m = { t: 'nade', by: e.id, id: e.id + ':' + (this.nadeSeq++), k, p: [p.x, p.y, p.z].map(x => +x.toFixed(3)), v: [v.x, v.y, v.z].map(x => +x.toFixed(3)) };
+    this.spawnNadeProj(m, true);
+    if (this.isHost) this.broadcast(m); else this.net.send(m);
+    playSwing(e === this.me ? 0.6 : this.volAt(e) * 0.6);
+  }
+  spawnNadeProj(m, owner) {
+    if (!NADES[m.k]) return;
+    const mesh = nadeMesh(m.k);
+    mesh.position.set(...m.p);
+    if (!this.skipRender) this.scene.add(mesh);
+    this.nadeProj.push({ id: m.id, k: m.k, by: m.by, owner, pos: new THREE.Vector3(...m.p), vel: new THREE.Vector3(...m.v), t: 0, mesh, spin: new THREE.Vector3(Math.random() * 12, Math.random() * 12, 0) });
+  }
+  updateNades(dt) {
+    const phys = this.map.phys, G = 18;
+    for (let i = this.nadeProj.length - 1; i >= 0; i--) {
+      const n = this.nadeProj[i], N = NADES[n.k];
+      n.t += dt;
+      let boom = n.t >= N.fuse;
+      const steps = Math.max(1, Math.ceil(n.vel.length() * dt / 0.25));
+      const h = dt / steps;
+      for (let s = 0; s < steps && !boom; s++) {
+        n.vel.y -= G * h;
+        const sp = n.vel.length();
+        if (sp < 1e-4) continue;
+        const len = sp * h;
+        const dx = n.vel.x / sp, dy = n.vel.y / sp, dz = n.vel.z / sp;
+        // vitres traversées : elles se brisent
+        if (n.owner) for (const win of this.map.windows) {
+          if (win.broken) continue;
+          const tw = rayAABB(n.pos, tmpV3.set(dx, dy, dz), win);
+          if (tw !== null && tw <= len + 0.08) this.breakWindow(win.id, false, tmpV3.clone());
+        }
+        const r = phys.raycast(n.pos.x, n.pos.y, n.pos.z, dx || 1e-6, dy || 1e-6, dz || 1e-6, len + 0.07);
+        if (r.dist < len + 0.07) {
+          if (N.impact && n.t > 0.04) { n.pos.addScaledVector(n.vel, Math.max(0, r.dist - 0.08) / sp); boom = true; break; }
+          n.pos.addScaledVector(n.vel, Math.max(0, r.dist - 0.08) / sp);
+          // normale de la face touchée
+          const nrm = tmpV4.set(0, 1, 0);
+          if (r.box && r.box !== 'ground') {
+            const b = r.box, P = n.pos;
+            const f = [[Math.abs(P.x - b.minX), -1, 0, 0], [Math.abs(P.x - b.maxX), 1, 0, 0], [Math.abs(P.y - b.minY), 0, -1, 0], [Math.abs(P.y - b.maxY), 0, 1, 0], [Math.abs(P.z - b.minZ), 0, 0, -1], [Math.abs(P.z - b.maxZ), 0, 0, 1]];
+            f.sort((a, c) => a[0] - c[0]);
+            nrm.set(f[0][1], f[0][2], f[0][3]);
+          }
+          const vn = n.vel.dot(nrm);
+          n.vel.addScaledVector(nrm, -1.4 * vn).multiplyScalar(0.62);
+          if (nrm.y > 0.5 && Math.abs(n.vel.y) < 1.2) { n.vel.y = 0; n.vel.x *= 0.9; n.vel.z *= 0.9; n.pos.y = Math.max(n.pos.y, (r.box === 'ground' ? 0 : r.box.maxY) + 0.07); }
+          if (Math.abs(vn) > 2 && !this.skipRender && n.t > 0.1) playShot('punch', 0.25 * this.volAtP(n.pos));
+          n.spin.multiplyScalar(0.6);
+        } else n.pos.addScaledVector(n.vel, h);
+        if (n.pos.y < 0.07) { n.pos.y = 0.07; if (n.vel.y < 0) n.vel.y = 0; n.vel.x *= 0.92; n.vel.z *= 0.92; if (N.impact && n.t > 0.04) boom = true; }
+        // grenade à impact : explose au contact d'un joueur
+        if (N.impact && n.t > 0.15) for (const t of this.ents.values()) {
+          if (!t.alive || (t.id === n.by && n.t < 0.5)) continue;
+          if (Math.hypot(t.x - n.pos.x, t.z - n.pos.z) < 0.45 && n.pos.y > t.y && n.pos.y < t.y + 1.8) { boom = true; break; }
+        }
+      }
+      n.mesh.position.copy(n.pos);
+      n.mesh.rotation.x += n.spin.x * dt; n.mesh.rotation.y += n.spin.y * dt;
+      if (boom) {
+        this.scene.remove(n.mesh);
+        this.nadeProj.splice(i, 1);
+        this.explodeNade(n);
+      }
+    }
+    // fumées : durée de vie
+    for (let i = this.smokes.length - 1; i >= 0; i--) { const sm = this.smokes[i]; sm.t += dt; if (sm.t > sm.life) this.smokes.splice(i, 1); }
+  }
+  volAtP(p) { return clamp(1 - Math.hypot(p.x - this.camera.position.x, p.z - this.camera.position.z) / 70, 0, 1); }
+  smokeBlocks(ax, az, bx, bz) {
+    for (const sm of this.smokes) {
+      if (sm.t < 0.8 || sm.t > sm.life - 1.5) continue;
+      const vx = bx - ax, vz = bz - az, L2 = vx * vx + vz * vz || 1;
+      const u = clamp(((sm.x - ax) * vx + (sm.z - az) * vz) / L2, 0, 1);
+      const px = ax + vx * u - sm.x, pz = az + vz * u - sm.z;
+      if (px * px + pz * pz < sm.r * sm.r * 0.8) return true;
+    }
+    return false;
+  }
+  explodeNade(n) {
+    const N = NADES[n.k], P = n.pos.clone();
+    if (N.smoke) {
+      this.smokes.push({ x: P.x, z: P.z, r: N.radius, t: 0, life: 15 });
+      if (!this.skipRender) {
+        playHiss(this.volAtP(P), 3);
+        for (let i = 0; i < 22; i++) {
+          const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: T.smokePuff(), color: new THREE.Color(0xd8dde2).multiplyScalar(0.85 + Math.random() * 0.15), transparent: true, opacity: 0, depthWrite: false }));
+          const a = Math.random() * Math.PI * 2, rr = Math.sqrt(Math.random()) * N.radius * 0.75;
+          sp.userData.to = new THREE.Vector3(P.x + Math.cos(a) * rr, 0.6 + Math.random() * 2.2, P.z + Math.sin(a) * rr);
+          sp.userData.size = 3.2 + Math.random() * 2.2;
+          sp.userData.rot = (Math.random() - 0.5) * 0.4;
+          sp.position.copy(P); sp.scale.setScalar(0.5);
+          this.scene.add(sp);
+          this.fx.push({ obj: sp, t: 0, life: 15 + Math.random() * 1.5, kind: 'smoke', from: P.clone() });
+        }
+      }
+      return;
+    }
+    // explosion
+    if (!this.skipRender) {
+      playBoom(clamp(1 - P.distanceTo(this.camera.position) / 80, 0.05, 1));
+      const fb = new THREE.Sprite(new THREE.SpriteMaterial({ map: T.radialGlow(), color: 0xffa040, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+      fb.position.copy(P).setY(P.y + 0.4); fb.scale.setScalar(1);
+      this.scene.add(fb);
+      this.fx.push({ obj: fb, t: 0, life: 0.45, kind: 'boom', size: N.radius * 1.1 });
+      const core = new THREE.Sprite(new THREE.SpriteMaterial({ map: T.radialGlow(), color: 0xfff1c0, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+      core.position.copy(fb.position); this.scene.add(core);
+      this.fx.push({ obj: core, t: 0, life: 0.2, kind: 'boom', size: N.radius * 0.6 });
+      for (let i = 0; i < 10; i++) {
+        const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: T.smokePuff(), color: 0x55504a, transparent: true, opacity: 0, depthWrite: false }));
+        const a = Math.random() * Math.PI * 2, rr = Math.random() * N.radius * 0.4;
+        sp.userData.to = new THREE.Vector3(P.x + Math.cos(a) * rr, 0.4 + Math.random() * 2, P.z + Math.sin(a) * rr);
+        sp.userData.size = 1.6 + Math.random() * 1.6; sp.userData.rot = (Math.random() - 0.5);
+        sp.position.copy(P); sp.scale.setScalar(0.4);
+        this.scene.add(sp);
+        this.fx.push({ obj: sp, t: 0, life: 2.2 + Math.random(), kind: 'smoke', from: P.clone(), fast: true });
+      }
+      for (let i = 0; i < 14; i++) {
+        const sh = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, 0.05), new THREE.MeshBasicMaterial({ color: i % 2 ? 0xffb347 : 0x3a3630, transparent: true }));
+        sh.position.copy(P).setY(P.y + 0.2);
+        this.scene.add(sh);
+        const vel = new THREE.Vector3((Math.random() - 0.5) * 14, 3 + Math.random() * 8, (Math.random() - 0.5) * 14);
+        this.fx.push({ obj: sh, t: 0, life: 1.2, kind: 'shard', vel, spin: new THREE.Vector3(Math.random() * 10, Math.random() * 10, 0) });
+      }
+      this.flashLight.position.copy(P).setY(P.y + 1); this.flashLight.intensity = 60; this.flashT = 0.15;
+      const dMe = Math.hypot(this.me.x - P.x, this.me.z - P.z);
+      if (this.me.alive && dMe < 20) this.shake = Math.max(this.shake || 0, 1.6 * (1 - dMe / 20));
+    }
+    if (!n.owner) return;
+    // dégâts (calculés par la machine du lanceur)
+    const thrower = this.ents.get(n.by);
+    if (!thrower) return;
+    for (const t of this.ents.values()) {
+      if (!t.alive) continue;
+      const d = Math.hypot(t.x - P.x, t.y + 0.9 - P.y, t.z - P.z);
+      if (d > N.radius) continue;
+      const seen = this.map.phys.lineOfSight(P.x, P.y + 0.25, P.z, t.x, t.y + 1.0, t.z) || this.map.phys.lineOfSight(P.x, P.y + 0.25, P.z, t.x, t.y + 1.6, t.z);
+      if (!seen) continue;
+      const dmg = N.dmg * Math.pow(1 - d / N.radius, 0.7) * (t === thrower ? 0.6 : 1);
+      if (dmg > 3) this.dealHit(thrower, t, dmg, false, n.k);
+    }
+    for (const win of this.map.windows) {
+      if (win.broken) continue;
+      const cx = (win.x0 + win.x1) / 2, cy = (win.y0 + win.y1) / 2, cz = (win.z0 + win.z1) / 2;
+      if (Math.hypot(cx - P.x, cy - P.y, cz - P.z) < N.radius * 0.9) this.breakWindow(win.id, false, new THREE.Vector3(cx - P.x, 0, cz - P.z).normalize());
+    }
+  }
+
   updateFx(dt) {
     for (let i = this.fx.length - 1; i >= 0; i--) {
       const f = this.fx[i];
@@ -721,6 +925,17 @@ export class Game {
         if (f.obj.position.y < 0.06) { f.obj.position.y = 0.06; f.vel.multiplyScalar(0.35); f.vel.y = Math.abs(f.vel.y) * 0.3; f.spin.multiplyScalar(0.3); }
         f.obj.rotation.x += f.spin.x * dt; f.obj.rotation.y += f.spin.y * dt; f.obj.rotation.z += f.spin.z * dt;
         f.obj.material.opacity = k > 0.7 ? (1 - k) / 0.3 * 0.85 : 0.85;
+        continue;
+      }
+      if (f.kind === 'boom') { f.obj.scale.setScalar(f.size * (0.3 + 0.7 * Math.sqrt(k))); f.obj.material.opacity = 1 - k; continue; }
+      if (f.kind === 'smoke') {
+        const u = f.obj.userData, grow = Math.min(1, f.t / (f.fast ? 0.6 : 2.2)), e2 = 1 - (1 - grow) ** 3;
+        f.obj.position.lerpVectors(f.from, u.to, e2);
+        f.obj.position.y += f.t * (f.fast ? 0.5 : 0.04);
+        f.obj.scale.setScalar(0.4 + u.size * e2);
+        f.obj.material.rotation += u.rot * dt;
+        const fadeIn = Math.min(1, f.t / 0.4), fadeOut = Math.min(1, (f.life - f.t) / (f.fast ? 1.5 : 3));
+        f.obj.material.opacity = (f.fast ? 0.55 : 0.92) * fadeIn * fadeOut;
         continue;
       }
       f.obj.material.opacity = (1 - k) * (f.kind === 'puff' ? 0.8 : 1);
@@ -782,7 +997,7 @@ export class Game {
       this.sendT -= dt;
       if (this.sendT <= 0 && me.alive) {
         this.sendT = SEND_RATE;
-        this.net.send({ t: 'st', x: +me.x.toFixed(2), y: +me.y.toFixed(2), z: +me.z.toFixed(2), yaw: +me.yaw.toFixed(3), pitch: +me.pitch.toFixed(3), c: me.crouch, w: me.weapon, s: +me.speed.toFixed(1), ma: +me.moveAngle.toFixed(2), g: me.onGround, wr: me.wr || 0, inv: me.inv.slots.filter(Boolean).map(s => [s.key, s.rar || 0]) });
+        this.net.send({ t: 'st', x: +me.x.toFixed(2), y: +me.y.toFixed(2), z: +me.z.toFixed(2), yaw: +me.yaw.toFixed(3), pitch: +me.pitch.toFixed(3), c: me.crouch, w: me.weapon, s: +me.speed.toFixed(1), ma: +me.moveAngle.toFixed(2), g: me.onGround, wr: me.wr || 0, nd: NADE_KEYS.map(k => me.inv.nades[k]), inv: me.inv.slots.filter(Boolean).map(s => [s.key, s.rar || 0]) });
       }
     }
 
@@ -828,6 +1043,7 @@ export class Game {
     this.zoneMesh.scale.set(z.r, 1, z.r);
     this.zoneMesh.material.opacity = 0.14 + Math.sin(time * 3) * 0.04;
 
+    this.updateNades(dt);
     this.updateFx(dt);
     this.updateCamera(dt);
     this.hud.update(this, dt);
@@ -889,12 +1105,17 @@ export class Game {
       this.fireLatch = inp.fire;
     } else this.fireLatch = false;
 
+    // grenades
+    if (inp.consume('nadeSel')) this.cycleNade(me);
+    if (inp.consume('nade') && canAct) this.playerThrow(me);
+    inv.nadeCd = Math.max(0, inv.nadeCd - dt);
+
     // objets proches
     const near = this.nearestItem(me);
     this.nearItem = near;
     if (near && canAct) {
       const slotEmpty = inv.slots.some(s => !s);
-      const auto = (near.kind === 'crate' && (slotEmpty || inv.slots.every(sl => !sl || WEAPONS[sl.key].type === 'pistol'))) || (near.kind === 'weapon' && slotEmpty && !inv.slots.some(s => s && s.key === near.weapon)) || near.kind === 'ammo' && inv.slots.some(Boolean) || (near.kind === 'med' && me.hp < 100);
+      const auto = (near.kind === 'crate' && (slotEmpty || inv.slots.every(sl => !sl || WEAPONS[sl.key].type === 'pistol'))) || (near.kind === 'weapon' && slotEmpty && !inv.slots.some(s => s && s.key === near.weapon)) || (near.kind === 'nade' && inv.nades[near.nade] < NADES[near.nade].max) || near.kind === 'ammo' && inv.slots.some(s => s && !WEAPONS[s.key].melee) || (near.kind === 'med' && me.hp < 100);
       if (auto && (near.x - me.x) ** 2 + (near.z - me.z) ** 2 < (near.kind === 'crate' ? 1.25 * 1.25 : 1.1)) this.requestPickup(me, near);
       else if (inp.consume('pick')) this.requestPickup(me, near);
     } else inp.consume('pick');
@@ -1036,6 +1257,7 @@ export class Game {
         const ang = Math.abs(angleDiff(e.yaw, Math.atan2(-(t.x - e.x), -(t.z - e.z))));
         if (d > 5 && ang > 1.4 && B.target !== t.id) continue;
         if (!this.map.phys.lineOfSight(e.x, e.y + EYE, e.z, t.x, t.y + 1.2, t.z)) continue;
+        if (this.smokeBlocks(e.x, e.z, t.x, t.z)) continue;
         best = t; bd = d;
       }
       if (best) {
@@ -1065,11 +1287,21 @@ export class Game {
       B.reactT -= dt;
       if (!needWeapon) {
         const w = wstats(slot.key, slot.rar);
-        const ideal = w.pellets > 1 ? 4 : w.scope ? 18 : 9;
+        const ideal = w.melee ? 1.0 : w.pellets > 1 ? 4 : w.scope ? 18 : 9;
         if (!goal && d > ideal * 1.6) goal = { x: tgt.x, z: tgt.z };
         B.strafeT -= dt;
         if (B.strafeT <= 0) { B.strafeT = 0.6 + Math.random() * 1.2; B.strafe = Math.random() < 0.5 ? -1 : 1; if (Math.random() < 0.15) e.crouch = !e.crouch; }
         strafe = B.strafe;
+        // grenade : sur une cible visible à moyenne distance
+        B.nadeCd -= dt;
+        if (B.nadeCd <= 0 && B.reactT <= 0 && d > 6 && d < 22) {
+          B.nadeCd = 7 + Math.random() * 9;
+          const k = inv.nades.frag ? 'frag' : inv.nades.impact ? 'impact' : null;
+          if (k && Math.random() < 0.6) this.botThrow(e, k, tgt.x + (Math.random() - 0.5) * 1.5, tgt.z + (Math.random() - 0.5) * 1.5);
+        }
+        // fumigène pour fuir quand il est blessé
+        B.smokeCd -= dt;
+        if (e.hp < 40 && inv.nades.smoke && B.smokeCd <= 0) { B.smokeCd = 12; this.botThrow(e, 'smoke', e.x + (tgt.x - e.x) * 0.25, e.z + (tgt.z - e.z) * 0.25); }
         if (B.reactT <= 0) {
           if (slot.mag === 0) this.startReload(e);
           else {
@@ -1106,7 +1338,7 @@ export class Game {
       let best = null, bd = needWeapon ? 40 : 14;
       for (const it of this.items.values()) {
         const worst = inv.slots.some(s => !s) ? 0 : Math.min(...inv.slots.map(s => wscore(s.key, s.rar)));
-        const useful = (it.kind === 'crate' && (needWeapon || inv.slots.some(s => !s) || worst < wscore('rifle', 1))) || (it.kind === 'weapon' && (needWeapon || (inv.slots.some(s => !s) && !inv.slots.some(s => s && s.key === it.weapon && (s.rar || 0) >= (it.rar || 0))) || wscore(it.weapon, it.rar || 0) > worst * 1.25)) || (it.kind === 'med' && e.hp < 70) || (it.kind === 'ammo' && armed && slot.reserve < wstats(slot.key, slot.rar).mag);
+        const useful = (it.kind === 'crate' && (needWeapon || inv.slots.some(s => !s) || worst < wscore('rifle', 1))) || (it.kind === 'weapon' && (needWeapon || (inv.slots.some(s => !s) && !inv.slots.some(s => s && s.key === it.weapon && (s.rar || 0) >= (it.rar || 0))) || wscore(it.weapon, it.rar || 0) > worst * 1.25)) || (it.kind === 'med' && e.hp < 70) || (it.kind === 'ammo' && armed && !WEAPONS[slot.key].melee && slot.reserve < wstats(slot.key, slot.rar).mag) || (it.kind === 'nade' && inv.nades[it.nade] < 2);
         if (!useful) continue;
         const d = Math.hypot((it.ax ?? it.x) - e.x, (it.az ?? it.z) - e.z);
         if (d < bd && Math.hypot(it.x - z.cx, it.z - z.cz) < z.r) { bd = d; best = it; }

@@ -88,6 +88,40 @@ export function playBeep(freq = 600, dur = 0.08, vol = 0.25, type = 'square') {
   o.start(t); o.stop(t + dur + 0.02);
 }
 
+
+// explosion : souffle filtré + grondement grave
+export function playBoom(vol = 1) {
+  if (!ctx || vol < 0.02) return;
+  const t = ctx.currentTime;
+  const src = ctx.createBufferSource(); src.buffer = noiseBuf;
+  const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.setValueAtTime(2400, t); f.frequency.exponentialRampToValueAtTime(180, t + 0.9);
+  const g = ctx.createGain(); g.gain.setValueAtTime(1.1 * vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + 1.1);
+  src.connect(f); f.connect(g); g.connect(master); src.start(t, 0, 1.2);
+  const o = ctx.createOscillator(); o.type = 'sine';
+  o.frequency.setValueAtTime(90, t); o.frequency.exponentialRampToValueAtTime(28, t + 0.8);
+  const og = ctx.createGain(); og.gain.setValueAtTime(1.0 * vol, t); og.gain.exponentialRampToValueAtTime(0.001, t + 0.9);
+  o.connect(og); og.connect(master); o.start(t); o.stop(t + 1);
+}
+// fumigène : sifflement continu
+export function playHiss(vol = 1, dur = 2.5) {
+  if (!ctx || vol < 0.02) return;
+  const t = ctx.currentTime;
+  const src = ctx.createBufferSource(); src.buffer = noiseBuf; src.loop = true;
+  const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 3200; f.Q.value = 0.7;
+  const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.25 * vol, t + 0.1); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  src.connect(f); f.connect(g); g.connect(master); src.start(t); src.stop(t + dur + 0.1);
+}
+// coup d'arme blanche : "whoosh"
+export function playSwing(vol = 1) {
+  if (!ctx || vol < 0.02) return;
+  const t = ctx.currentTime;
+  const src = ctx.createBufferSource(); src.buffer = noiseBuf;
+  const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 1.2;
+  f.frequency.setValueAtTime(500, t); f.frequency.exponentialRampToValueAtTime(2200, t + 0.12); f.frequency.exponentialRampToValueAtTime(700, t + 0.22);
+  const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.35 * vol, t + 0.08); g.gain.exponentialRampToValueAtTime(0.001, t + 0.25);
+  src.connect(f); f.connect(g); g.connect(master); src.start(t, Math.random() * 0.5, 0.3);
+}
+
 export const sfx = {
   hit: () => playBeep(1200, 0.05, 0.15, 'triangle'),
   head: () => { playBeep(1600, 0.06, 0.2, 'triangle'); },

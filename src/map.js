@@ -795,7 +795,9 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
       const p = pts.splice(Math.floor(r() * pts.length), 1)[0];
       if (!farFrom(p, takenPts, 1.4)) continue;
       takenPts.push(p);
-      items.push({ id: itemId++, kind: r() < 0.5 ? 'med' : 'ammo', x: p.x, z: p.z });
+      const roll = r();
+      if (roll < 0.25) items.push({ id: itemId++, kind: 'nade', nade: roll < 0.13 ? 'frag' : roll < 0.19 ? 'impact' : 'smoke', n: 1, x: p.x, z: p.z });
+      else items.push({ id: itemId++, kind: roll < 0.62 ? 'med' : 'ammo', x: p.x, z: p.z });
     }
   }
   const outside = freePoints.filter(p => !inHouse(p) && (p.x < X0 - 1.5 || p.x > X0 + W + 1.5 || p.z < Z0 - 1.5 || p.z > Z0 + Dp + 1.5));

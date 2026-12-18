@@ -27,7 +27,7 @@ export class Input {
   readLook() { const l = { ...this.look }; this.look.dx = 0; this.look.dy = 0; return l; }
 
   _bindKeyboard() {
-    const codeMap = { Space: 'jump', KeyR: 'reload', KeyE: 'pick', KeyF: 'pick', KeyQ: 'swap', Digit1: 'slot0', Digit2: 'slot1', KeyC: 'crouch', ControlLeft: 'crouch' };
+    const codeMap = { Space: 'jump', KeyR: 'reload', KeyE: 'pick', KeyF: 'pick', KeyQ: 'swap', Digit1: 'slot0', Digit2: 'slot1', KeyC: 'crouch', ControlLeft: 'crouch', KeyG: 'nade', KeyB: 'nadeSel' };
     addEventListener('keydown', (e) => {
       if (!this.enabled || e.target.tagName === 'INPUT') return;
       if (e.code === 'Tab') e.preventDefault();
@@ -37,6 +37,7 @@ export class Input {
       this._kbMove();
     });
     addEventListener('keyup', (e) => { this.keys.delete(e.code); this._kbMove(); });
+    document.getElementById('nadeBox')?.addEventListener('click', () => this.pressed.add('nadeSel'));
     addEventListener('blur', () => { this.keys.clear(); this.fire = false; this._kbMove(); });
 
     this.canvas.addEventListener('mousedown', (e) => {
@@ -149,6 +150,8 @@ export class Input {
     hold('tCrouch', () => this.pressed.add('crouch'));
     hold('tAim', () => { this.aimToggle = !this.aimToggle; this.aim = this.aimToggle; });
     hold('tAuto', () => this.setAuto(!this.autoFire));
+    hold('tNade', () => this.pressed.add('nade'));
+    hold('tNadeSel', () => this.pressed.add('nadeSel'));
     document.getElementById('tAuto').classList.toggle('on', this.autoFire);
   }
 
