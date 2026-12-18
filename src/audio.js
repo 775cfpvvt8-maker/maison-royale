@@ -23,11 +23,13 @@ function loadSamples() {
   for (const n of sampleNames) {
     if (samples[n] !== undefined) continue;
     samples[n] = null;
-    fetch(`sfx/guns/${n}.mp3`).then(r => r.ok ? r.arrayBuffer() : Promise.reject())
+    fetch(`sfx/${n.includes('/') ? n : 'guns/' + n}.mp3`).then(r => r.ok ? r.arrayBuffer() : Promise.reject())
       .then(b => new Promise((ok, ko) => ctx.decodeAudioData(b, ok, ko)))
       .then(buf => { samples[n] = buf; }).catch(() => { delete samples[n]; });
   }
 }
+// bruitage enregistré (corps à corps, grenades) : même moteur que les tirs
+export const playFx = (sfx, vol = 1, pan = 0, dist = 0) => playGun(sfx, vol, pan, false, dist);
 // sfx = [fichier, hauteur] ; dist = 0 (sur soi) .. 1 (loin) ; renvoie false si pas encore chargé
 export function playGun(sfx, vol = 1, pan = 0, quiet = false, dist = 0) {
   if (!ctx || vol < 0.02 || !sfx) return false;

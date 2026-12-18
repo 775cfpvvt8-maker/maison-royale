@@ -2,9 +2,9 @@
 import * as THREE from 'three';
 import { generateMap } from './map.js';
 import { Character, nameTag } from './character.js';
-import { WEAPONS, FIST, RARITIES, NADES, NADE_KEYS, pickupModel, wstats, wscore, rollWeapon, rollNade, nadeMesh } from './weapons.js';
+import { WEAPONS, FIST, FX, RARITIES, NADES, NADE_KEYS, pickupModel, wstats, wscore, rollWeapon, rollNade, nadeMesh } from './weapons.js';
 import { rayVsCharacter, PLAYER_HEIGHT } from './physics.js';
-import { playShot, playGun, playBoom, playHiss, playSwing, playStep, sfx } from './audio.js';
+import { playShot, playGun, playFx, playBoom, playHiss, playSwing, playStep, sfx } from './audio.js';
 import { clamp, angleLerp, angleDiff, mulberry32 } from './util.js';
 import * as T from './textures.js';
 import { ViewModel } from './viewmodel.js';
@@ -528,14 +528,15 @@ export class Game {
     const chest = { x: e.x, y: e.y + (e.crouch ? 1.0 : 1.35), z: e.z };
 
     if (w.melee) {
-      if (slot) playSwing(isMe ? 1 : this.volAt(e)); else playShot('punch', this.volAt(e));
+      const sv = isMe ? 0.75 : this.volAt(e) * 0.8;
+      if (!playFx(w.swing, sv * (slot ? 1 : 0.6))) slot ? playSwing(sv) : playShot('punch', sv);
       for (const t of this.ents.values()) {
         if (t === e || !t.alive) continue;
         const dx = t.x - e.x, dz = t.z - e.z, d = Math.hypot(dx, dz);
         if (d > w.range) continue;
         const fx = -Math.sin(e.yaw), fz = -Math.cos(e.yaw);
         if ((dx * fx + dz * fz) / (d || 1) < 0.5) continue;
-        if (slot) playShot('punch', this.volAt(e));
+        if (!playFx(w.hitSfx, isMe ? 0.9 : this.volAt(e))) playShot('punch', this.volAt(e));
         this.dealHit(e, t, w.dmg, false, slot ? slot.key : null);
         break;
       }
@@ -774,7 +775,9 @@ export class Game {
     const m = { t: 'nade', by: e.id, id: e.id + ':' + (this.nadeSeq++), k, p: [p.x, p.y, p.z].map(x => +x.toFixed(3)), v: [v.x, v.y, v.z].map(x => +x.toFixed(3)) };
     this.spawnNadeProj(m, true);
     if (this.isHost) this.broadcast(m); else this.net.send(m);
-    playSwing(e === this.me ? 0.6 : this.volAt(e) * 0.6);
+    const tv = e === this.me ? 0.6 : this.volAt(e) * 0.6;
+    if (e === this.me) playFx(FX.pin, 0.45);
+    if (!playFx(FX.throw, tv)) playSwing(tv);
   }
   spawnNadeProj(m, owner) {
     if (!NADES[m.k]) return;
@@ -818,7 +821,7 @@ export class Game {
           const vn = n.vel.dot(nrm);
           n.vel.addScaledVector(nrm, -1.4 * vn).multiplyScalar(0.62);
           if (nrm.y > 0.5 && Math.abs(n.vel.y) < 1.2) { n.vel.y = 0; n.vel.x *= 0.9; n.vel.z *= 0.9; n.pos.y = Math.max(n.pos.y, (r.box === 'ground' ? 0 : r.box.maxY) + 0.07); }
-          if (Math.abs(vn) > 2 && !this.skipRender && n.t > 0.1) playShot('punch', 0.25 * this.volAtP(n.pos));
+          if (Math.abs(vn) > 2 && !this.skipRender && n.t > 0.1) { const bv = Math.min(1, Math.abs(vn) / 9) * 0.55 * this.volAtP(n.pos); if (!playFx(FX.bounce, bv)) playShot('punch', bv); }
           n.spin.multiplyScalar(0.6);
         } else n.pos.addScaledVector(n.vel, h);
         if (n.pos.y < 0.07) { n.pos.y = 0.07; if (n.vel.y < 0) n.vel.y = 0; n.vel.x *= 0.92; n.vel.z *= 0.92; if (N.impact && n.t > 0.04) boom = true; }
@@ -855,6 +858,7 @@ export class Game {
     if (N.smoke) {
       this.smokes.push({ x: P.x, z: P.z, r: N.radius, t: 0, life: 15 });
       if (!this.skipRender) {
+        playFx(FX.metal, 0.4 * this.volAtP(P));
         playHiss(this.volAtP(P), 3);
         for (let i = 0; i < 22; i++) {
           const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: T.smokePuff(), color: new THREE.Color(0xd8dde2).multiplyScalar(0.85 + Math.random() * 0.15), transparent: true, opacity: 0, depthWrite: false }));
@@ -871,7 +875,10 @@ export class Game {
     }
     // explosion
     if (!this.skipRender) {
-      playBoom(clamp(1 - P.distanceTo(this.camera.position) / 80, 0.05, 1));
+      { const d = P.distanceTo(this.camera.position), bv = clamp(1 - d / 110, 0.08, 1);
+        const yaw = this.me.alive ? this.me.yaw : (this.specYaw ?? this.me.yaw), dx = P.x - this.camera.position.x, dz = P.z - this.camera.position.z, hd = Math.hypot(dx, dz);
+        const pan = hd > 1 ? (dx * Math.cos(yaw) - dz * Math.sin(yaw)) / hd * 0.6 : 0;
+        if (!playFx(N.impact ? FX.impact : FX.frag, bv, pan, Math.min(1, d / 90))) playBoom(clamp(1 - d / 80, 0.05, 1)); }
       const fb = new THREE.Sprite(new THREE.SpriteMaterial({ map: T.radialGlow(), color: 0xffa040, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
       fb.position.copy(P).setY(P.y + 0.4); fb.scale.setScalar(1);
       this.scene.add(fb);

@@ -79,6 +79,7 @@ const DEFS = [
 ];
 export const WEAPONS = {};
 for (const [key, name, type, o] of DEFS) WEAPONS[key] = { ...BASE[type], type, name, ...o };
+export const FIST = { name: 'Poings', dmg: 18, rate: 0.45, mag: Infinity, range: 1.9, melee: true, spread: 0 };
 // vrais enregistrements (Free Firearm Sound Library, CC0) : [fichier, hauteur]
 const GUN_SFX = {
   pistol: ['ppq', 1], compact: ['bersa', 1.05], deagle: ['m1911', 0.85], revolver: ['sw642', 0.95],
@@ -90,8 +91,21 @@ const GUN_SFX = {
   sniper: ['tikka', 1], heavysniper: ['mosin', 0.85], dmr: ['arisaka', 1.05], semisniper: ['m1894', 1], silentsniper: ['savage', 1], hunting: ['m1917', 1], railgun: ['mosin', 0.7],
 };
 for (const k in GUN_SFX) if (WEAPONS[k]) WEAPONS[k].sfx = GUN_SFX[k];
-export const GUN_SAMPLES = [...new Set(Object.values(GUN_SFX).map(v => v[0]))];
-export const FIST = { name: 'Poings', dmg: 18, rate: 0.45, mag: Infinity, range: 1.9, melee: true, spread: 0 };
+// corps à corps : [souffle du coup, impact] (enregistrements CC0, freesound.org / Ben Burnes)
+const MELEE_SFX = {
+  knife:   [['fx/kswing', 1.1], ['fx/kflesh', 1.1]],
+  machete: [['fx/slash', 0.95], ['fx/kflesh', 0.95]],
+  katana:  [['fx/swish1', 1.05], ['fx/kflesh', 1]],
+  axe:     [['fx/swish2', 0.85], ['fx/flesh', 0.85]],
+  bat:     [['fx/swish3', 0.85], ['fx/wood', 1]],
+  hammer:  [['fx/swish3', 0.72], ['fx/khit', 0.75]],
+  pan:     [['fx/swish2', 1], ['fx/pan', 1]],
+  crowbar: [['fx/swish1', 0.9], ['fx/metal1', 0.95]],
+};
+for (const k in MELEE_SFX) if (WEAPONS[k]) [WEAPONS[k].swing, WEAPONS[k].hitSfx] = MELEE_SFX[k];
+FIST.swing = ['fx/kswing', 0.75]; FIST.hitSfx = ['fx/khit', 1];
+export const FX = { frag: ['fx/frag', 1], impact: ['fx/boom2', 1.05], throw: ['fx/throw', 1], pin: ['fx/pin', 1], bounce: ['fx/bounce', 1], metal: ['fx/metal2', 1] };
+export const GUN_SAMPLES = [...new Set([...Object.values(GUN_SFX), ...Object.values(MELEE_SFX).flat(), FIST.swing, FIST.hitSfx, ...Object.values(FX)].map(v => v[0]))];
 export const WEAPON_KEYS = Object.keys(WEAPONS);
 
 // caractéristiques réelles d'une arme selon sa rareté
