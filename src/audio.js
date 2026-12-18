@@ -1,0 +1,75 @@
+// Sons synthétisés avec WebAudio (aucun fichier audio à télécharger)
+let ctx = null, master = null, noiseBuf = null;
+
+export function initAudio() {
+  if (ctx) { if (ctx.state === 'suspended') ctx.resume(); return; }
+  try {
+    ctx = new (window.AudioContext || window.webkitAudioContext)();
+    master = ctx.createGain();
+    master.gain.value = 0.5;
+    master.connect(ctx.destination);
+    noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 1, ctx.sampleRate);
+    const d = noiseBuf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  } catch (e) { ctx = null; }
+}
+
+const PROFILES = {
+  pistol:  { dur: 0.16, freq: 1800, q: 0.8, vol: 0.55, thump: 140 },
+  smg:     { dur: 0.09, freq: 2400, q: 0.9, vol: 0.4, thump: 180 },
+  rifle:   { dur: 0.14, freq: 1500, q: 0.7, vol: 0.55, thump: 110 },
+  shotgun: { dur: 0.32, freq: 900, q: 0.6, vol: 0.8, thump: 70 },
+  sniper:  { dur: 0.5, freq: 700, q: 0.5, vol: 0.9, thump: 55 },
+  punch:   { dur: 0.08, freq: 400, q: 1, vol: 0.4, thump: 90 },
+};
+
+// vol : atténuation selon la distance (0..1)
+export function playShot(kind, vol = 1) {
+  if (!ctx || vol < 0.02) return;
+  const p = PROFILES[kind] || PROFILES.pistol;
+  const t = ctx.currentTime;
+  const src = ctx.createBufferSource();
+  src.buffer = noiseBuf;
+  const f = ctx.createBiquadFilter();
+  f.type = 'lowpass'; f.frequency.setValueAtTime(p.freq * 3, t); f.frequency.exponentialRampToValueAtTime(p.freq * 0.3, t + p.dur);
+  f.Q.value = p.q;
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(p.vol * vol, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + p.dur);
+  src.connect(f); f.connect(g); g.connect(master);
+  src.start(t, Math.random() * 0.5, p.dur + 0.05);
+  // "boum" grave
+  const o = ctx.createOscillator();
+  o.type = 'sine';
+  o.frequency.setValueAtTime(p.thump * 2, t);
+  o.frequency.exponentialRampToValueAtTime(p.thump * 0.5, t + p.dur);
+  const og = ctx.createGain();
+  og.gain.setValueAtTime(p.vol * vol * 0.8, t);
+  og.gain.exponentialRampToValueAtTime(0.001, t + p.dur);
+  o.connect(og); og.connect(master);
+  o.start(t); o.stop(t + p.dur + 0.05);
+}
+
+export function playBeep(freq = 600, dur = 0.08, vol = 0.25, type = 'square') {
+  if (!ctx) return;
+  const t = ctx.currentTime;
+  const o = ctx.createOscillator();
+  o.type = type; o.frequency.value = freq;
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(vol, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g); g.connect(master);
+  o.start(t); o.stop(t + dur + 0.02);
+}
+
+export const sfx = {
+  hit: () => playBeep(1200, 0.05, 0.15, 'triangle'),
+  head: () => { playBeep(1600, 0.06, 0.2, 'triangle'); },
+  pickup: () => { playBeep(660, 0.06, 0.2, 'sine'); setTimeout(() => playBeep(990, 0.08, 0.2, 'sine'), 60); },
+  reload: () => { playBeep(300, 0.05, 0.2); setTimeout(() => playBeep(450, 0.05, 0.2), 120); },
+  empty: () => playBeep(200, 0.04, 0.15),
+  hurt: () => playBeep(140, 0.15, 0.3, 'sawtooth'),
+  kill: () => { playBeep(500, 0.08, 0.25, 'sine'); setTimeout(() => playBeep(750, 0.08, 0.25, 'sine'), 90); setTimeout(() => playBeep(1000, 0.12, 0.25, 'sine'), 180); },
+  heal: () => { playBeep(520, 0.1, 0.2, 'sine'); setTimeout(() => playBeep(780, 0.15, 0.2, 'sine'), 100); },
+  step: (v) => playShot('punch', 0.08 * v),
+};

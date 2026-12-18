@@ -1,0 +1,325 @@
+// Menus, salon multijoueur et boucle principale
+import * as THREE from 'three';
+import { Game } from './game.js';
+import { Hud } from './hud.js';
+import { Input } from './input.js';
+import { HostNet, ClientNet, makeCode, MAX_PLAYERS } from './net.js';
+import { initAudio } from './audio.js';
+import { PLAYER_COLORS, botName, isTouchDevice, mulberry32 } from './util.js';
+
+const $ = (id) => document.getElementById(id);
+const canvas = $('game');
+const touch = isTouchDevice();
+
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: !touch, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, touch ? 1.5 : 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+const input = new Input(canvas);
+if (touch) input.setupTouch();
+const hud = new Hud();
+const game = new Game(renderer, hud, input);
+
+// ------------------------------------------------ réglages du menu
+const settings = {
+  name: localStorage.getItem('mr_name') || '',
+  map: localStorage.getItem('mr_map') || 'moyenne',
+  bots: localStorage.getItem('mr_bots') !== '0',
+  botCount: +(localStorage.getItem('mr_botCount') || 5),
+  sens: +(localStorage.getItem('mr_sens') || 1),
+};
+$('name').value = settings.name;
+$('sens').value = settings.sens;
+input.sens = settings.sens;
+
+function renderMenu() {
+  document.querySelectorAll('#mapSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === settings.map));
+  $('botsOn').checked = settings.bots;
+  $('botCount').textContent = settings.botCount;
+  $('botStep').classList.toggle('off', !settings.bots);
+  localStorage.setItem('mr_map', settings.map);
+  localStorage.setItem('mr_bots', settings.bots ? '1' : '0');
+  localStorage.setItem('mr_botCount', settings.botCount);
+  if (net.kind === 'host') sendLobby();
+}
+document.querySelectorAll('#mapSeg button').forEach(b => b.onclick = () => { settings.map = b.dataset.v; renderMenu(); });
+$('botsOn').onchange = (e) => { settings.bots = e.target.checked; renderMenu(); };
+document.querySelectorAll('#botStep button').forEach(b => b.onclick = () => {
+  settings.botCount = Math.max(1, Math.min(MAX_PLAYERS - 1, settings.botCount + +b.dataset.d));
+  renderMenu();
+});
+$('name').oninput = (e) => { settings.name = e.target.value.trim(); localStorage.setItem('mr_name', settings.name); };
+$('sens').oninput = (e) => { settings.sens = +e.target.value; input.sens = settings.sens; localStorage.setItem('mr_sens', settings.sens); };
+$('controlsHelp').innerHTML = touch
+  ? 'Joystick à gauche pour bouger · glisse à droite pour viser · boutons TIR, RECHARGER, SAUT, VISER, ARME'
+  : 'ZQSD / WASD : bouger · Souris : viser · Clic : tirer · Clic droit : viser<br>R : recharger · Espace : sauter · E : ramasser · C : s\'accroupir · 1/2 ou molette : arme · Maj : courir · Échap : pause';
+
+function myName() { return (settings.name || 'Joueur').slice(0, 14); }
+
+function show(screen) {
+  for (const id of ['menu', 'join', 'lobby', 'pause']) $(id).classList.toggle('hidden', id !== screen);
+}
+document.querySelectorAll('[data-back]').forEach(b => b.onclick = () => { leaveNet(); show('menu'); });
+
+// ------------------------------------------------ réseau
+let net = { kind: 'none' };
+let lobbyPlayers = []; // [{id,name,color}]
+
+function leaveNet() {
+  if (net.obj) net.obj.close();
+  net = { kind: 'none' };
+  lobbyPlayers = [];
+}
+
+function buildPlayers(humans, seed) {
+  const r = mulberry32(seed);
+  const players = humans.map((p, i) => ({ ...p, color: PLAYER_COLORS[i % PLAYER_COLORS.length], isBot: false }));
+  if (settings.bots) {
+    const n = Math.min(settings.botCount, MAX_PLAYERS - players.length);
+    for (let i = 0; i < n; i++) {
+      const idx = players.length;
+      players.push({ id: 'bot' + i, name: botName(i, r), color: PLAYER_COLORS[idx % PLAYER_COLORS.length], isBot: true });
+    }
+  }
+  return players;
+}
+
+function startGame(opts) {
+  initAudio();
+  show(null);
+  $('menu').classList.add('hidden');
+  game.start(opts);
+  if (!touch) canvas.requestPointerLock?.();
+  checkOrientation();
+}
+
+// --- solo
+$('btnSolo').onclick = () => {
+  leaveNet();
+  const seed = (Math.random() * 1e9) | 0;
+  const players = buildPlayers([{ id: 'me', name: myName() }], seed);
+  startGame({ mode: 'solo', mapKey: settings.map, seed, players, myId: 'me' });
+};
+
+// --- héberger
+$('btnHost').onclick = async () => {
+  leaveNet();
+  show('lobby');
+  $('lobbyCode').textContent = '…';
+  $('lobbyInfo').textContent = 'Création de la partie…';
+  $('btnStart').disabled = true;
+  const host = new HostNet();
+  net = { kind: 'host', obj: host };
+  lobbyPlayers = [{ id: 'host', name: myName() }];
+  host.onJoin = () => { };
+  host.onLeave = (id) => {
+    lobbyPlayers = lobbyPlayers.filter(p => p.id !== id);
+    if (game.running) game.playerLeft(id);
+    sendLobby();
+  };
+  host.onMessage = (id, m) => {
+    if (m.t === 'hello') {
+      if (!lobbyPlayers.some(p => p.id === id)) lobbyPlayers.push({ id, name: String(m.name || 'Joueur').slice(0, 14) });
+      sendLobby();
+      return;
+    }
+    game.onNet(id, m);
+  };
+  try {
+    let code;
+    for (let k = 0; k < 3; k++) {
+      try { code = await host.start(makeCode()); break; }
+      catch (e) { if (e.type !== 'unavailable-id' || k === 2) throw e; }
+    }
+    $('lobbyCode').textContent = code;
+    $('btnStart').disabled = false;
+    sendLobby();
+  } catch (e) {
+    $('lobbyInfo').textContent = 'Erreur : ' + (e.message || e.type || e) + ' (le mode JOUER avec les bots fonctionne hors-ligne)';
+  }
+};
+
+function sendLobby() {
+  if (net.kind !== 'host') return;
+  const msg = { t: 'lobby', players: lobbyPlayers, map: settings.map, bots: settings.bots ? Math.min(settings.botCount, MAX_PLAYERS - lobbyPlayers.length) : 0 };
+  net.obj.broadcast(msg);
+  renderLobby(msg, true);
+}
+
+function renderLobby(msg, isHost) {
+  const ul = $('lobbyList');
+  ul.innerHTML = '';
+  msg.players.forEach((p, i) => {
+    const li = document.createElement('li');
+    li.innerHTML = `<i style="background:#${PLAYER_COLORS[i % 10].toString(16).padStart(6, '0')}"></i>${escapeHtml(p.name)}${i === 0 ? ' 👑' : ''}`;
+    ul.appendChild(li);
+  });
+  const mapLabel = { petite: 'Petite maison', moyenne: 'Maison moyenne', grande: 'Grande maison' }[msg.map];
+  $('lobbyInfo').textContent = `${msg.players.length}/${MAX_PLAYERS} joueurs · ${mapLabel} · ${msg.bots ? msg.bots + ' bots' : 'sans bots'}` + (isHost ? ' (change la carte et les bots dans le menu avant de créer)' : ' · En attente de l\'hôte…');
+  $('btnStart').classList.toggle('hidden', !isHost);
+}
+
+$('btnStart').onclick = () => hostStartRound();
+
+function hostStartRound() {
+  if (net.kind !== 'host') return;
+  const seed = (Math.random() * 1e9) | 0;
+  const players = buildPlayers(lobbyPlayers, seed);
+  net.obj.locked = true;
+  for (const p of lobbyPlayers) if (p.id !== 'host') net.obj.send(p.id, { t: 'start', seed, map: settings.map, players, you: p.id });
+  startGame({ mode: 'host', mapKey: settings.map, seed, players, myId: 'host', net: net.obj });
+}
+
+$('btnCopy').onclick = async () => {
+  const url = location.origin + location.pathname + '?code=' + $('lobbyCode').textContent;
+  try { await navigator.clipboard.writeText(url); $('btnCopy').textContent = 'Lien copié ✓'; }
+  catch (e) { prompt('Copie ce lien :', url); }
+  setTimeout(() => { $('btnCopy').textContent = 'Copier le lien'; }, 2000);
+};
+
+// --- rejoindre
+$('btnJoin').onclick = () => { leaveNet(); show('join'); $('joinStatus').textContent = ''; };
+$('btnJoinGo').onclick = async () => {
+  const code = $('joinCode').value.trim().toUpperCase();
+  if (code.length < 4) { $('joinStatus').textContent = 'Entre le code donné par ton ami.'; return; }
+  $('joinStatus').textContent = 'Connexion…';
+  leaveNet();
+  const client = new ClientNet();
+  net = { kind: 'client', obj: client };
+  client.onMessage = (m) => {
+    if (m.t === 'lobby') { show('lobby'); $('lobbyCode').textContent = code; renderLobby(m, false); return; }
+    if (m.t === 'full') { $('joinStatus').textContent = m.reason; show('join'); return; }
+    if (m.t === 'start') {
+      settings.lastMap = m.map;
+      startGame({ mode: 'client', mapKey: m.map, seed: m.seed, players: m.players, myId: m.you, net: client });
+      return;
+    }
+    game.onNet('host', m);
+  };
+  client.onClose = () => {
+    if (net.obj !== client) return;
+    game.stop(); hud.hide();
+    leaveNet();
+    show('join');
+    $('joinStatus').textContent = 'La connexion avec l\'hôte a été perdue.';
+    document.exitPointerLock?.();
+  };
+  try {
+    await client.connect(code);
+    client.send({ t: 'hello', name: myName() });
+    $('joinStatus').textContent = 'Connecté ! En attente…';
+  } catch (e) {
+    $('joinStatus').textContent = e.message || 'Connexion impossible.';
+    leaveNet();
+  }
+};
+
+// lien d'invitation ?code=XXXXX
+const urlCode = new URLSearchParams(location.search).get('code');
+if (urlCode) { show('join'); $('joinCode').value = urlCode.toUpperCase(); }
+
+// ------------------------------------------------ pause / fin
+let paused = false;
+function openPause(info) {
+  paused = !info && game.mode === 'solo';
+  show('pause');
+  $('pauseTitle').textContent = info?.title || 'Pause';
+  $('pauseText').textContent = info?.text || '';
+  $('btnResume').classList.toggle('hidden', info ? !info.canResume : false);
+  $('btnResume').textContent = info?.canResume ? 'Regarder la partie' : 'Reprendre';
+  const mode = game.mode;
+  $('btnRestart').classList.toggle('hidden', mode === 'client');
+  $('btnRestart').textContent = mode === 'host' ? 'Nouvelle partie (tout le monde)' : 'Rejouer';
+  document.exitPointerLock?.();
+  input.reset();
+}
+hud.onEndScreen = (info) => openPause(info);
+$('btnPause').onclick = () => openPause();
+$('btnResume').onclick = () => {
+  paused = false;
+  $('pause').classList.add('hidden');
+  if (!touch) canvas.requestPointerLock?.();
+};
+$('btnRestart').onclick = () => {
+  paused = false;
+  $('pause').classList.add('hidden');
+  if (game.mode === 'host') hostStartRound();
+  else $('btnSolo').onclick();
+};
+$('btnQuit').onclick = () => {
+  paused = false;
+  game.stop(); hud.hide();
+  leaveNet();
+  show('menu');
+};
+document.addEventListener('pointerlockchange', () => {
+  if (!document.pointerLockElement && game.running && $('pause').classList.contains('hidden') && !touch) openPause();
+});
+addEventListener('keydown', (e) => {
+  if (e.code === 'Escape' && game.running && touch) openPause();
+});
+
+// ------------------------------------------------ orientation / taille
+function checkOrientation() {
+  const portrait = touch && innerHeight > innerWidth && game.running;
+  $('rotate').classList.toggle('hidden', !portrait);
+}
+addEventListener('resize', () => {
+  renderer.setSize(innerWidth, innerHeight);
+  checkOrientation();
+});
+$('rotate').onclick = () => { document.documentElement.requestFullscreen?.().catch(() => {}); screen.orientation?.lock?.('landscape').catch(() => {}); };
+
+// ------------------------------------------------ boucle
+let last = performance.now();
+function loop(now) {
+  requestAnimationFrame(loop);
+  const dt = (now - last) / 1000;
+  last = now;
+  if (game.running && !paused) game.update(dt);
+  else if (!game.running) renderMenuBackground(dt);
+}
+requestAnimationFrame(loop);
+
+// décor animé derrière le menu
+let menuScene = null, menuCam = null, menuT = 0;
+function renderMenuBackground(dt) {
+  if (!menuScene) {
+    menuScene = new THREE.Scene();
+    menuScene.background = new THREE.Color(0x14161f);
+    menuCam = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.1, 100);
+    menuScene.add(new THREE.HemisphereLight(0xffffff, 0x333344, 1.5));
+    const dl = new THREE.DirectionalLight(0xffc890, 2.5); dl.position.set(3, 5, 4); menuScene.add(dl);
+    import('./character.js').then(({ Character }) => {
+      const cols = [0xff6b35, 0x3d8bff, 0x2ecc71];
+      const keys = ['rifle', 'shotgun', 'sniper'];
+      cols.forEach((c, i) => {
+        const ch = new Character(c, i * 0.31 + 0.1);
+        ch.setWeapon(keys[i]);
+        ch.root.position.set((i - 1) * 1.4, 0, -i % 2 * 0.6);
+        ch.root.rotation.y = (1 - i) * 0.4;
+        menuScene.add(ch.root);
+        ch.root.userData.ch = ch;
+      });
+    });
+    const floor = new THREE.Mesh(new THREE.CircleGeometry(6, 48), new THREE.MeshStandardMaterial({ color: 0x2a2f45 }));
+    floor.rotation.x = -Math.PI / 2; menuScene.add(floor);
+  }
+  menuT += dt;
+  menuCam.aspect = innerWidth / innerHeight; menuCam.updateProjectionMatrix();
+  menuCam.position.set(Math.sin(menuT * 0.2) * 5, 1.8, Math.cos(menuT * 0.2) * 5);
+  menuCam.lookAt(0, 1.1, 0);
+  menuScene.traverse(o => { if (o.userData.ch) o.userData.ch.update(dt, { speed: 0, pitch: Math.sin(menuT + o.position.x) * 0.15, onGround: true }); });
+  renderer.render(menuScene, menuCam);
+}
+
+function escapeHtml(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+
+renderMenu();
+// pour les tests automatisés
+window.__game = game;

@@ -1,0 +1,180 @@
+// Interface en jeu (vie, munitions, minicarte, messages)
+import { WEAPONS } from './weapons.js';
+
+const $ = (id) => document.getElementById(id);
+
+export class Hud {
+  constructor() {
+    this.el = $('hud');
+    this.t = 0;
+    this.mm = $('minimap');
+    this.mctx = this.mm.getContext('2d');
+  }
+
+  reset(game) {
+    this.el.classList.remove('hidden');
+    $('feed').innerHTML = '';
+    $('center-msg').textContent = '';
+    $('scope').classList.remove('on');
+    this.el.classList.remove('scoped');
+    this.lastSlots = '';
+  }
+
+  hide() { this.el.classList.add('hidden'); }
+
+  buildMinimap(map) {
+    const b = map.bounds;
+    const W = b.maxX - b.minX, D = b.maxZ - b.minZ;
+    const size = 300;
+    const s = size / Math.max(W, D);
+    const c = document.createElement('canvas');
+    c.width = size; c.height = size;
+    const ctx = c.getContext('2d');
+    const ox = (size - W * s) / 2, oz = (size - D * s) / 2;
+    ctx.fillStyle = '#2f5a25'; ctx.fillRect(ox, oz, W * s, D * s);
+    const h = map.house;
+    ctx.fillStyle = '#8a7a63';
+    ctx.fillRect(ox + (h.x0 - b.minX) * s, oz + (h.z0 - b.minZ) * s, (h.x1 - h.x0) * s, (h.z1 - h.z0) * s);
+    ctx.fillStyle = '#e8e2d0';
+    for (const w of map.wallsForMinimap) ctx.fillRect(ox + (w.minX - b.minX) * s, oz + (w.minZ - b.minZ) * s, Math.max(1, (w.maxX - w.minX) * s), Math.max(1, (w.maxZ - w.minZ) * s));
+    this.mmBase = c;
+    this.mmTf = { s, ox, oz, minX: b.minX, minZ: b.minZ, size };
+  }
+
+  w2m(x, z) {
+    const t = this.mmTf;
+    return [(t.ox + (x - t.minX) * t.s) / t.size * this.mm.width, (t.oz + (z - t.minZ) * t.s) / t.size * this.mm.height];
+  }
+
+  update(game, dt) {
+    this.t -= dt;
+    const me = game.me;
+    const scoped = game.input.aim && me.alive && me.weapon === 'sniper';
+    $('scope').classList.toggle('on', scoped);
+    this.el.classList.toggle('scoped', scoped);
+    if (this.t > 0) return;
+    this.t = 0.1;
+
+    // vie
+    const hp = Math.max(0, Math.round(me.hp));
+    $('hpBar').style.width = hp + '%';
+    $('hpBar').classList.toggle('low', hp < 35);
+    $('hpText').textContent = me.alive ? hp + ' PV' : 'Éliminé';
+
+    // armes
+    const inv = me.inv;
+    const sig = inv.slots.map(s => s?.key).join() + inv.cur;
+    if (sig !== this.lastSlots) {
+      this.lastSlots = sig;
+      for (let i = 0; i < 2; i++) {
+        const s = inv.slots[i];
+        const el = $('slot' + i);
+        el.textContent = s ? WEAPONS[s.key].name : (i === 0 ? 'Vide' : 'Vide');
+        el.style.color = s ? '#' + WEAPONS[s.key].color.toString(16).padStart(6, '0') : '#888';
+        el.classList.toggle('on', i === inv.cur);
+      }
+    }
+    const s = inv.slots[inv.cur];
+    $('ammoMag').textContent = s ? (inv.reloadT > 0 ? '…' : s.mag) : '👊';
+    $('ammoRes').textContent = s ? '/ ' + s.reserve : '';
+
+    $('aliveCount').textContent = game.aliveCount();
+    $('killCount').textContent = game.kills;
+
+    // zone
+    const z = game.zone;
+    const outside = Math.hypot(me.x - z.cx, me.z - z.cz) > z.r;
+    const zi = $('zoneInfo');
+    const left = Math.ceil(z.left || 0);
+    zi.textContent = game.state === 'countdown' ? '⏳ Préparation' : outside && me.alive ? '☠ HORS DE LA ZONE !' : z.shrinking ? `🟣 La zone rétrécit ${left}s` : left > 0 ? `🟣 Zone dans ${left}s` : '🟣 Zone finale';
+    zi.classList.toggle('danger', outside && me.alive);
+
+    // objet proche
+    const it = game.nearItem;
+    const hint = $('pickupHint'), tp = $('tPick');
+    if (it && me.alive) {
+      const label = it.kind === 'weapon' ? WEAPONS[it.weapon].name : it.kind === 'med' ? 'Trousse de soin' : 'Munitions';
+      hint.style.display = game.input.touch ? 'none' : 'block';
+      hint.textContent = `[E] Ramasser : ${label}`;
+      tp.textContent = 'RAMASSER ' + label.toUpperCase();
+      tp.classList.add('show');
+    } else { hint.style.display = 'none'; tp.classList.remove('show'); }
+
+    this.drawMinimap(game);
+  }
+
+  drawMinimap(game) {
+    const ctx = this.mctx, W = this.mm.width, H = this.mm.height;
+    ctx.clearRect(0, 0, W, H);
+    if (!this.mmBase) return;
+    ctx.drawImage(this.mmBase, 0, 0, W, H);
+    // zone
+    const z = game.zone;
+    const [zx, zz] = this.w2m(z.cx, z.cz);
+    const zr = z.r * this.mmTf.s / this.mmTf.size * W;
+    ctx.save();
+    ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.arc(zx, zz, Math.max(0, zr), 0, Math.PI * 2, true);
+    ctx.fillStyle = 'rgba(150,40,220,.35)'; ctx.fill('evenodd');
+    ctx.beginPath(); ctx.arc(zx, zz, Math.max(0, zr), 0, Math.PI * 2);
+    ctx.strokeStyle = '#d58bff'; ctx.lineWidth = 1.5; ctx.stroke();
+    if (z.to) {
+      const [tx, tz] = this.w2m(z.to.cx, z.to.cz);
+      ctx.beginPath(); ctx.arc(tx, tz, z.to.r * this.mmTf.s / this.mmTf.size * W, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(255,255,255,.7)'; ctx.setLineDash([3, 3]); ctx.stroke(); ctx.setLineDash([]);
+    }
+    ctx.restore();
+    // moi
+    const me = game.me;
+    const [mx, mz] = this.w2m(me.x, me.z);
+    ctx.save();
+    ctx.translate(mx, mz);
+    ctx.rotate(-me.yaw);
+    ctx.beginPath(); ctx.moveTo(0, -7); ctx.lineTo(5, 5); ctx.lineTo(0, 2); ctx.lineTo(-5, 5); ctx.closePath();
+    ctx.fillStyle = me.alive ? '#ffd34d' : '#777'; ctx.fill();
+    ctx.strokeStyle = '#000'; ctx.lineWidth = 1; ctx.stroke();
+    ctx.restore();
+  }
+
+  feed(html) {
+    const d = document.createElement('div');
+    d.innerHTML = html;
+    const f = $('feed');
+    f.prepend(d);
+    while (f.children.length > 5) f.lastChild.remove();
+    setTimeout(() => d.remove(), 5200);
+  }
+  toast(text) { this.feed(`<span style="color:#9fe3a6">${text}</span>`); }
+
+  centerMsg(text, ms = 1500) {
+    const el = $('center-msg');
+    el.textContent = text;
+    clearTimeout(this.cmT);
+    this.cmT = setTimeout(() => { el.textContent = ''; }, ms);
+  }
+
+  hitmarker(head) {
+    const el = $('hitmarker');
+    el.classList.toggle('head', !!head);
+    el.classList.add('show');
+    clearTimeout(this.hmT);
+    this.hmT = setTimeout(() => el.classList.remove('show'), 90);
+  }
+
+  damage() {
+    const el = $('damageFlash');
+    el.style.transition = 'none';
+    el.style.opacity = '0.8';
+    requestAnimationFrame(() => { el.style.transition = 'opacity .5s'; el.style.opacity = '0'; });
+  }
+
+  showDeath(place, killer, kills, mode) {
+    this.onEndScreen?.({ title: `Éliminé · #${place}`, text: `Éliminé par ${killer}. Éliminations : ${kills}. Tu regardes la suite de la partie.`, canResume: true, mode });
+  }
+  showEnd(win, winnerName, kills, mode, place) {
+    this.onEndScreen?.({
+      title: win ? '🏆 VICTOIRE ROYALE !' : 'Fin de la partie',
+      text: win ? `Tu es le dernier survivant ! Éliminations : ${kills}.` : `Vainqueur : ${winnerName || 'personne'}.${place ? ' Ta place : #' + place + '.' : ''} Éliminations : ${kills}.`,
+      canResume: false, mode,
+    });
+  }
+}
