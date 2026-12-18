@@ -8,3 +8,4 @@ Bruitages corps à corps et grenades : enregistrements réels sous licence CC0 1
   wood = LampEight (400654) + dorian.mastin (381617) ; metal1/metal2 = martian (182263), morganpurkis (392975), h2p34 (650573)
 - Ben Burnes, "Micro Pack - Organic Wooshes" (CC0) : swish1, swish2, swish3, slash
 - "100 CC0 wood & metal SFX" (collection lavender-cc0-sounds, CC0) : pan
+- smoke = "Gas Grenade.wav" par Themiwa100, freesound.org (551429), CC0 1.0
