@@ -192,3 +192,5 @@ body.touch #nadeBox { display: none; }
 #tuto #tutoSkip { position: absolute; right: 8px; top: 6px; padding: 2px 8px; font-size: 12px; }
 #tuto.pop { animation: tutoPop .35s ease-out; }
 @keyframes tutoPop { from { transform: translateX(-50%) scale(.9); opacity: .3; } }
+#tBarr { left: calc(50% + 120px); bottom: 70px; width: 70px; height: 46px; border-radius: 12px; font-size: 9px; background: rgba(154,106,60,.7); display: none; }
+#tBarr.show { display: block; }

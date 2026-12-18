@@ -29,7 +29,7 @@ export class Input {
   readLook() { const l = { ...this.look }; this.look.dx = 0; this.look.dy = 0; return l; }
 
   _bindKeyboard() {
-    const codeMap = { Space: 'jump', KeyR: 'reload', KeyE: 'pick', KeyF: 'pick', KeyQ: 'swap', Digit1: 'slot0', Digit2: 'slot1', KeyC: 'crouch', ControlLeft: 'crouch', KeyG: 'nade', KeyB: 'nadeSel' };
+    const codeMap = { Space: 'jump', KeyR: 'reload', KeyE: 'pick', KeyF: 'pick', KeyQ: 'swap', Digit1: 'slot0', Digit2: 'slot1', KeyC: 'crouch', ControlLeft: 'crouch', KeyG: 'nade', KeyB: 'nadeSel', KeyV: 'barr' };
     addEventListener('keydown', (e) => {
       if (!this.enabled || e.target.tagName === 'INPUT') return;
       if (e.code === 'Tab') e.preventDefault();
@@ -149,6 +149,7 @@ export class Input {
     hold('tJump', () => this.pressed.add('jump'), null, true);
     hold('tSwap', () => this.pressed.add('swap'));
     hold('tPick', () => this.pressed.add('pick'));
+    hold('tBarr', () => this.pressed.add('barr'));
     hold('tCrouch', () => this.pressed.add('crouch'));
     hold('tAim', () => { this.aimToggle = !this.aimToggle; this.aim = this.aimToggle; });
     hold('tAuto', () => this.setAuto(!this.autoFire));

@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { generateMap } from './map.js';
 import { Character, nameTag } from './character.js';
-import { WEAPONS, FIST, FX, RARITIES, NADES, NADE_KEYS, ARMOR_PTS, HEALS, pickupModel, wstats, wscore, rollWeapon, rollRarity, rollNade, nadeMesh } from './weapons.js';
+import { WEAPONS, FIST, FX, RARITIES, NADES, NADE_KEYS, ARMOR_PTS, HEALS, ATTS, attOk, rollAtt, pickupModel, wstats, wscore, rollWeapon, rollRarity, rollNade, nadeMesh } from './weapons.js';
 import { rayVsCharacter, PLAYER_HEIGHT } from './physics.js';
 import { playShot, playGun, playFx, playBoom, playHiss, playSwing, playStep, playImpact, sfx } from './audio.js';
 import { clamp, angleLerp, angleDiff, mulberry32 } from './util.js';
@@ -123,6 +123,7 @@ export class Game {
     scene.add(sun.target);
     this.setupPost();
     scene.add(this.map.group);
+    scene.add(this.map.doorGroup);
 
     // flash de bouche (une seule lumière réutilisée)
     this.flashLight = new THREE.PointLight(0xffb347, 0, 7, 2);
@@ -297,7 +298,7 @@ export class Game {
   spawnItem(data) { // hôte uniquement
     const it = { id: this.nextItemId++, ...data };
     this.addItem(it);
-    this.broadcast({ t: 'item', it: { id: it.id, kind: it.kind, weapon: it.weapon, rar: it.rar, nade: it.nade, n: it.n, mag: it.mag, reserve: it.reserve, ap: it.ap, x: it.x, z: it.z } });
+    this.broadcast({ t: 'item', it: { id: it.id, kind: it.kind, weapon: it.weapon, rar: it.rar, nade: it.nade, n: it.n, mag: it.mag, reserve: it.reserve, ap: it.ap, att: it.att, x: it.x, z: it.z } });
   }
 
   nearestItem(e, maxD = 1.7) {
@@ -312,6 +313,11 @@ export class Game {
 
   // demande de ramassage (par le joueur local ou un bot)
   requestPickup(e, it) {
+    // accessoire : seulement s'il va sur une de nos armes
+    if (it.kind === 'att' && this.attSlot(e, it.att) < 0) {
+      if (e === this.me && performance.now() - (this.attWarnT || 0) > 1500) { this.attWarnT = performance.now(); this.hud.toast(`<span style="color:#ffb3b3">${ATTS[it.att].name} : aucune de tes armes ne peut l'accueillir</span>`); }
+      return;
+    }
     if (this.isHost) this.hostPickup(e.id, it.id);
     else { it.pending = true; setTimeout(() => { it.pending = false; }, 800); this.net.send({ t: 'pick', id: it.id }); }
   }
@@ -322,7 +328,8 @@ export class Game {
     const H = HEALS[it.kind];
     if (H) { if (H.over) { e.healT = H.over; e.healRate = H.hp / H.over; } else e.hp = Math.min(100, e.hp + H.hp); }
     if (it.kind === 'armor') e.ar = Math.max(e.ar || 0, it.ap ?? ARMOR_PTS[it.rar || 0]);
-    const data = { kind: it.kind, weapon: it.weapon, rar: it.rar, nade: it.nade, n: it.n, mag: it.mag, reserve: it.reserve, ap: it.ap };
+    if (it.kind === 'att' && e.isBot && this.attSlot(e, it.att) < 0) return;
+    const data = { kind: it.kind, weapon: it.weapon, rar: it.rar, nade: it.nade, n: it.n, mag: it.mag, reserve: it.reserve, ap: it.ap, att: it.att };
     this.removeItem(itemId);
     this.broadcast({ t: 'take', id: itemId, by: entId, d: data });
     if (it.kind === 'crate') {
@@ -337,6 +344,8 @@ export class Game {
       if (Math.random() < 0.6) this.spawnItem({ kind: 'nade', nade: rollNade(), n: 2, x: it.x + fx * 1.25, z: it.z + fz * 1.25 });
       // et un gilet pare-balles dans 35 % des caisses (rareté au hasard)
       if (Math.random() < 0.35) this.spawnItem({ kind: 'armor', rar: rollRarity(), x: it.x + fx * 1.2 + sx * 0.7, z: it.z + fz * 1.2 + sz * 0.7 });
+      // et un accessoire dans 45 % des caisses : silencieux, lunette ou chargeur XL
+      if (Math.random() < 0.45) this.spawnItem({ kind: 'att', att: rollAtt(), x: it.x + fx * 1.2 - sx * 0.7, z: it.z + fz * 1.2 - sz * 0.7 });
     }
     this.applyTake(entId, data);
   }
@@ -349,7 +358,8 @@ export class Game {
     const inv = e.inv;
     if (d.kind === 'weapon') {
       const rar = d.rar || 0, w = wstats(d.weapon, rar);
-      const slot = { key: d.weapon, rar, mag: d.mag ?? w.mag, reserve: d.reserve ?? w.reserve };
+      const att = d.att && typeof d.att === 'object' ? { ...d.att } : undefined;
+      const slot = { key: d.weapon, rar, mag: d.mag ?? w.mag, reserve: d.reserve ?? w.reserve, att };
       let idx = inv.slots.findIndex(s => !s);
       if (idx < 0) {
         idx = inv.cur;
@@ -364,7 +374,7 @@ export class Game {
       inv.fireCd = 0.25;
       if (e === this.me) { const R = RARITIES[rar]; sfx.weapon(); if (rar >= 2) sfx.rare(rar); this.hud.toast(`${w.name} <b style="color:${R.css}">${R.name}</b> ramassé`); }
     } else if (d.kind === 'ammo') {
-      for (const s of inv.slots) if (s && !WEAPONS[s.key].melee) s.reserve += wstats(s.key, s.rar).mag * 2;
+      for (const s of inv.slots) if (s && !WEAPONS[s.key].melee) s.reserve += wstats(s.key, s.rar, s.att).mag * 2;
       if (e === this.me) { sfx.ammo(); this.hud.toast('Munitions +'); }
     } else if (HEALS[d.kind]) {
       if (e === this.me) {
@@ -391,16 +401,30 @@ export class Game {
     } else if (d.kind === 'crate') {
       if (e === this.me) this.hud.toast('Caisse ouverte : 2 armes !');
       return;
+    } else if (d.kind === 'att') {
+      const i = this.attSlot(e, d.att);
+      if (i < 0) return;
+      const s = inv.slots[i];
+      s.att = { ...(s.att || {}), [d.att]: 1 };
+      if (e === this.me) { const A = ATTS[d.att]; sfx.weapon(); this.hud.toast(`<b style="color:${A.css}">${A.icon} ${A.name}</b> sur ${WEAPONS[s.key].name} : ${A.desc}`); this.hud.lastSlots = null; }
     }
     this.syncWeaponVisual(e);
   }
   dropWeapon(e, slot) {
     if (!slot) return;
     const a = this.rng() * Math.PI * 2;
-    const data = { kind: 'weapon', weapon: slot.key, rar: slot.rar || 0, mag: slot.mag, reserve: slot.reserve, x: e.x + Math.cos(a) * 0.9, z: e.z + Math.sin(a) * 0.9 };
+    const data = { kind: 'weapon', weapon: slot.key, rar: slot.rar || 0, mag: slot.mag, reserve: slot.reserve, att: slot.att, x: e.x + Math.cos(a) * 0.9, z: e.z + Math.sin(a) * 0.9 };
     if (this.isHost) this.spawnItem(data);
     else this.net.send({ t: 'drop', d: data });
   }
+  // emplacement qui peut recevoir l'accessoire a (arme en main d'abord), ou -1
+  attSlot(e, a) {
+    const inv = e.inv, order = [inv.cur, 1 - inv.cur];
+    for (const i of order) { const s = inv.slots[i]; if (s && attOk(s.key, a) && !s.att?.[a]) return i; }
+    return -1;
+  }
+  // caractéristiques de l'arme en main (avec accessoires)
+  curStats(e) { const s = e.inv?.slots[e.inv.cur]; return s ? wstats(s.key, s.rar, s.att) : null; }
   syncWeaponVisual(e) {
     const s = e.inv.slots[e.inv.cur];
     e.weapon = s ? s.key : null;
@@ -428,6 +452,8 @@ export class Game {
         case 'glass': this.breakWindow(m.i, true, m.d ? new THREE.Vector3(...m.d) : null); this.broadcast(m); break;
         case 'nade': if (m.by === from) { this.spawnNadeProj(m, false); this.broadcast(m); } break;
         case 'pick': this.hostPickup(from, m.id); break;
+        case 'door': this.hostDoor(from, m.id, m.a); break;
+        case 'ddmg': this.doorDamage(m.id, +m.dmg || 0); break;
         case 'drop': this.spawnItem(m.d); break;
         case 'rl': if (WEAPONS[m.k]) { this.remoteReload(e, m.k, m.r); this.broadcast({ t: 'rl', id: from, k: m.k, r: m.r }); } break;
       }
@@ -437,6 +463,7 @@ export class Game {
         case 'fx': if (m.from !== this.myId) this.showShotFx(m.from, m); break;
         case 'nade': if (m.by !== this.myId) this.spawnNadeProj(m, false); break;
         case 'glass': this.breakWindow(m.i, true, m.d ? new THREE.Vector3(...m.d) : null); break;
+        case 'door': this.setDoor(m.id, m.o, m.b, m.by); break;
         case 'take': this.removeItem(m.id); this.applyTake(m.by, m.d); break;
         case 'item': this.addItem(m.it); break;
         case 'kill': this.onKill(m); break;
@@ -509,7 +536,8 @@ export class Game {
       t.hp = 0; t.alive = false;
       if (a && a !== t) a.kills++;
       const place = this.aliveCount() + 1;
-      const keys = t.isBot || t === this.me ? t.inv.slots.filter(Boolean).map(s => [s.key, s.rar || 0]) : (t.invKeys || []).map(k => Array.isArray(k) ? k : [k, 0]);
+      const attOf = (str) => str ? Object.fromEntries([...str].map(c => [{ s: 'sil', l: 'scope', m: 'mag' }[c], 1]).filter(([k]) => k)) : undefined;
+      const keys = t.isBot || t === this.me ? t.inv.slots.filter(Boolean).map(s => [s.key, s.rar || 0, s.att]) : (t.invKeys || []).map(k => Array.isArray(k) ? [k[0], k[1] || 0, attOf(k[2])] : [k, 0]);
       const kmsg = { t: 'kill', killer: attackerId, victim: targetId, w: weaponKey, place, wr: a && a.weapon === weaponKey ? a.wr || 0 : 0, hs: head ? 1 : 0 };
       t.healT = 0;
       if (t.ar > 0) this.spawnItem({ kind: 'armor', rar: ARMOR_PTS.findIndex(p => p >= t.ar), ap: Math.round(t.ar), x: t.x + 0.6, z: t.z - 0.6 });
@@ -517,7 +545,7 @@ export class Game {
       this.broadcast(kmsg);
       this.onKill(kmsg);
       // butin
-      keys.forEach(([k, rr], i) => this.spawnItem({ kind: 'weapon', weapon: k, rar: rr, x: t.x + (i ? 0.7 : -0.7), z: t.z + 0.3 }));
+      keys.forEach(([k, rr, at], i) => this.spawnItem({ kind: 'weapon', weapon: k, rar: rr, att: at, x: t.x + (i ? 0.7 : -0.7), z: t.z + 0.3 }));
       this.spawnItem({ kind: 'med', x: t.x, z: t.z - 0.6 });
       const nd = t.isBot || t === this.me ? NADE_KEYS.map(k => t.inv.nades[k]) : (t.nadesR || []);
       NADE_KEYS.forEach((k, i) => { if (nd[i] > 0) this.spawnItem({ kind: 'nade', nade: k, n: nd[i], x: t.x + (i - 1) * 0.55, z: t.z + 0.9 }); });
@@ -652,7 +680,7 @@ export class Game {
   fire(e, origin, dir, minT = 0) {
     const inv = e.inv;
     const slot = inv.slots[inv.cur];
-    const w = slot ? wstats(slot.key, slot.rar) : FIST;
+    const w = slot ? wstats(slot.key, slot.rar, slot.att) : FIST;
     if (inv.fireCd > 0 || inv.reloadT > 0) return false;
     if (slot && slot.mag <= 0) {
       if (e === this.me) sfx.empty();
@@ -716,12 +744,17 @@ export class Game {
         end.x = chest.x + ux * r2.dist; end.y = chest.y + uy * r2.dist; end.z = chest.z + uz * r2.dist;
         hitEnt = null; wr.box = r2.box;
       }
+      // planches d'une porte barricadée touchées (par moi, ou par un bot de l'hôte)
+      if (!hitEnt && wr.box?.door != null && (e === this.me || (this.isHost && e.isBot))) {
+        const dr = this.map.doors[wr.box.door];
+        if (dr && !dr.open && dr.barr > 0) this.hitDoor(dr.id, w.dmg * (w.pellets || 1) / (w.pellets || 1));
+      }
       if (hitEnt) {
         const falloff = bestT > w.range * 0.5 ? 0.75 : 1;
         this.dealHit(e, hitEnt, w.dmg * (head ? 2 : 1) * falloff, head, slot.key);
       }
       if (!firstEnd || p < 3) {
-        const fxm = { t: 'fx', w: slot.key, s: [muzzle.x, muzzle.y, muzzle.z].map(v => +v.toFixed(2)), e: [end.x, end.y, end.z].map(v => +v.toFixed(2)), h: hitEnt ? 1 : 0, mt: hitEnt ? 'f' : this.bulletMat(wr.box, end.x, end.z) };
+        const fxm = { t: 'fx', w: slot.key, sup: w.supAtt ? 1 : 0, s: [muzzle.x, muzzle.y, muzzle.z].map(v => +v.toFixed(2)), e: [end.x, end.y, end.z].map(v => +v.toFixed(2)), h: hitEnt ? 1 : 0, mt: hitEnt ? 'f' : this.bulletMat(wr.box, end.x, end.z) };
         this.showShotFx(e.id, fxm, p > 0, isMe && this.vm ? this.vm.muzzleWorld(new THREE.Vector3()) : null);
         if (p === 0 || w.pellets > 1) {
           if (this.mode === 'host') this.net.broadcast({ ...fxm, from: e.id });
@@ -824,7 +857,7 @@ export class Game {
   startReload(e) {
     const inv = e.inv, slot = inv.slots[inv.cur];
     if (!slot || inv.reloadT > 0) return;
-    const w = wstats(slot.key, slot.rar);
+    const w = wstats(slot.key, slot.rar, slot.att);
     if (slot.mag >= w.mag || slot.reserve <= 0) return;
     inv.reloadT = w.reload;
     e.cycleT = 0;
@@ -891,7 +924,7 @@ export class Game {
       if (W?.cycle && inv.reloadT <= 0) this.gearSound(e, W.cycle);
     }
     if (inv.reloadT <= 0) return;
-    const s = inv.slots[inv.cur], w = s && wstats(s.key, s.rar);
+    const s = inv.slots[inv.cur], w = s && wstats(s.key, s.rar, s.att);
     const r0 = inv.reloadT;
     inv.reloadT -= dt;
     if (w?.reloadSeq) {
@@ -922,7 +955,7 @@ export class Game {
     const e = this.ents.get(fromId);
     if (e && e !== this.me) e.char.recoil = 1;
     if (!silent) {
-      const W = WEAPONS[m.w], q = W?.quiet ? (W.sfx?.[0] === 'supp22' ? 0.6 : 0.35) : 1;
+      const W = WEAPONS[m.w], quiet = W?.quiet || !!m.sup, q = quiet ? (W?.sfx?.[0] === 'supp22' || m.sup ? 0.6 : 0.35) : 1;
       let vol = e ? this.volAt(e) : 0.5, pan = 0, dist = 0;
       if (e && e !== this.me) {
         const cam = this.camera.position, dx = e.x - cam.x, dz = e.z - cam.z, d = Math.hypot(dx, dz);
@@ -932,7 +965,7 @@ export class Game {
         vol = Math.max(vol, 0.12 * (1 - d / 120));   // un tir s'entend de loin
       }
       if (e && e !== this.me) this.soundDir(e, 'shot', (W?.quiet || m.sup) ? 18 : 70);
-      if (!playGun(W?.sfx, vol * q * (e === this.me ? 0.8 : 1), pan, W?.quiet, dist)) playShot(W?.sound || 'pistol', vol * q);
+      if (!playGun(W?.sfx, vol * q * (e === this.me ? 0.8 : 1), pan, quiet, dist)) playShot(W?.sound || 'pistol', vol * q);
       // pompe / culasse d'un joueur distant après son tir
       if (W?.cycle && e && e !== this.me && !(this.isHost && e.isBot)) setTimeout(() => this.running && this.gearSound(e, W.cycle), Math.min(320, W.rate * 300));
     }
@@ -1166,6 +1199,105 @@ export class Game {
       const cx = (win.x0 + win.x1) / 2, cy = (win.y0 + win.y1) / 2, cz = (win.z0 + win.z1) / 2;
       if (Math.hypot(cx - P.x, cy - P.y, cz - P.z) < N.radius * 0.9) this.breakWindow(win.id, false, new THREE.Vector3(cx - P.x, 0, cz - P.z).normalize());
     }
+    // une explosion arrache les planches des portes barricadées
+    if (N.dmg > 0) for (const dr of this.map.doors) if (!dr.open && dr.barr > 0 && Math.hypot(dr.x - P.x, dr.z - P.z) < N.radius) this.hitDoor(dr.id, N.dmg * 2);
+  }
+
+  // ---------------------------------------------------------------- portes et barricades
+  nearestDoor(e, maxD = 1.7) {
+    let best = null, bd = maxD * maxD;
+    for (const dr of this.map.doors) {
+      const d = (dr.x - e.x) ** 2 + (dr.z - e.z) ** 2;
+      if (d < bd) { bd = d; best = dr; }
+    }
+    return best;
+  }
+  requestDoor(e, dr, a) {
+    if (a === 'toggle' && dr.barr > 0) { if (e === this.me) this.hud.centerMsg('Porte barricadée : casse les planches pour passer', 1400); return; }
+    if (a === 'barr' && (dr.barr > 0)) return;
+    if (a === 'barr' && dr.open) { if (e === this.me) this.hud.centerMsg('Ferme la porte (E) avant de la barricader', 1400); return; }
+    if (performance.now() - (dr.reqT || 0) < 350) return;
+    dr.reqT = performance.now();
+    if (this.isHost) this.hostDoor(e.id, dr.id, a);
+    else this.net.send({ t: 'door', id: dr.id, a });
+  }
+  hostDoor(entId, id, a) {
+    const e = this.ents.get(entId), dr = this.map.doors[id];
+    if (!e || !dr || !e.alive || (dr.x - e.x) ** 2 + (dr.z - e.z) ** 2 > 2.6 * 2.6) return;
+    if (a === 'toggle') {
+      if (dr.barr > 0) return;
+      // on ne referme pas la porte sur quelqu'un qui est dans l'encadrement
+      if (dr.open && [...this.ents.values()].some(o => o.alive && Math.abs(dr.axis === 'x' ? o.z - dr.c : o.x - dr.c) < 0.42 && (dr.axis === 'x' ? o.x : o.z) > dr.a - 0.1 && (dr.axis === 'x' ? o.x : o.z) < dr.b + 0.1)) return;
+      this.sendDoor(dr.id, !dr.open, 0, entId);
+    } else if (a === 'barr') {
+      if (dr.open || dr.barr > 0) return;
+      this.sendDoor(dr.id, false, 100, entId);
+    }
+  }
+  sendDoor(id, o, b, by) {
+    const m = { t: 'door', id, o, b: Math.round(b), by };
+    this.broadcast(m);
+    this.setDoor(id, o, b, by);
+  }
+  // dégâts sur les planches : envoyés à l'hôte
+  hitDoor(id, dmg) {
+    if (this.isHost) this.doorDamage(id, dmg);
+    else this.net.send({ t: 'ddmg', id, dmg: Math.round(dmg) });
+  }
+  doorDamage(id, dmg) { // hôte
+    const dr = this.map.doors[id];
+    if (!dr || dr.open || dr.barr <= 0 || !(dmg > 0)) return;
+    const nb = Math.max(0, dr.barr - Math.min(dmg, 120));
+    // on n'envoie l'état que quand une planche tombe
+    if (Math.ceil(nb / 34) !== Math.ceil(dr.barr / 34) || nb <= 0) this.sendDoor(id, false, nb, null);
+    else dr.barr = nb;
+  }
+  // applique l'état d'une porte (tout le monde)
+  setDoor(id, open, barr, by) {
+    const dr = this.map.doors[id];
+    if (!dr) return;
+    const wasOpen = dr.open, wasPlanks = Math.ceil(dr.barr / 34);
+    dr.open = !!open; dr.barr = Math.max(0, barr || 0);
+    if (wasOpen && !dr.open) dr.closedAt = performance.now();
+    dr.openBox.solid = dr.openBox.bullet = dr.open;
+    dr.closedBox.solid = dr.closedBox.bullet = !dr.open;
+    const [pan, d] = this.panAt(dr.x, dr.z), v = Math.max(0, 1 - d / 22);
+    if (wasOpen !== dr.open && v > 0) playImpact('w', v * (dr.open ? 0.35 : 0.6), pan, d / 30);
+    const planks = Math.ceil(dr.barr / 34);
+    if (planks !== wasPlanks) {
+      if (planks > wasPlanks) { if (v > 0) { sfx.crate(v * 0.8, pan); setTimeout(() => this.running && playImpact('w', v * 0.6, pan, d / 30), 180); } if (by === this.myId) this.hud.toast('Porte barricadée 🪵'); }
+      else if (v > 0) { playImpact('w', v, pan, d / 30); sfx.crate(v * 0.5, pan); }
+      this.buildPlanks(dr, planks);
+    }
+    // les personnages coincés dans l'encadrement sont poussés dehors par la physique au prochain pas
+  }
+  buildPlanks(dr, n) {
+    if (dr.plankG) { this.map.doorGroup.remove(dr.plankG); dr.plankG = null; }
+    if (n <= 0) return;
+    const g = new THREE.Group();
+    this.plankMat ||= new THREE.MeshStandardMaterial({ color: 0x9a6a3c, roughness: 0.85 });
+    this.nailMat ||= new THREE.MeshStandardMaterial({ color: 0x555a60, metalness: 0.8, roughness: 0.4 });
+    const len = dr.b - dr.a + 0.35, ys = [0.55, 1.25, 1.85], tilt = [0.22, -0.18, 0.12];
+    for (let i = 0; i < n; i++) for (const sd of [-1, 1]) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(len, 0.18, 0.04), this.plankMat);
+      m.castShadow = true;
+      const off = sd * 0.1;
+      if (dr.axis === 'x') { m.position.set((dr.a + dr.b) / 2, ys[i], dr.c + off); m.rotation.z = tilt[i]; }
+      else { m.position.set(dr.c + off, ys[i], (dr.a + dr.b) / 2); m.rotation.y = Math.PI / 2; m.rotation.x = tilt[i]; }
+      g.add(m);
+    }
+    dr.plankG = g;
+    this.map.doorGroup.add(g);
+  }
+  updateDoors(dt) {
+    for (const dr of this.map.doors) {
+      const target = dr.open ? dr.openAng : 0;
+      if (dr.ang === target) continue;
+      const k = Math.min(1, dt * 9);
+      dr.ang += (target - dr.ang) * k;
+      if (Math.abs(target - dr.ang) < 0.01) dr.ang = target;
+      dr.pivot.rotation.y = dr.ang;
+    }
   }
 
   // ---------------------------------------------------------------- bruits de pas
@@ -1271,7 +1403,8 @@ export class Game {
     const me = this.me;
     const look = inp.readLook();
     if (me.alive) {
-      const zoomK = (this.input.aim && WEAPONS[me.weapon]?.scope ? WEAPONS[me.weapon].zoom : this.input.aim ? 0.7 : 1) * (this.input.aim ? this.input.sensAim : 1);
+      const cs = this.curStats(me);
+      const zoomK = (this.input.aim && cs?.scope ? cs.zoom : this.input.aim ? 0.7 : 1) * (this.input.aim ? this.input.sensAim : 1);
       me.yaw -= look.dx * zoomK;
       me.pitch = clamp(me.pitch - look.dy * zoomK, -1.25, 1.2);
       if (this.recoilKick) { me.pitch = Math.min(1.2, me.pitch + this.recoilKick); this.recoilKick = 0; }
@@ -1320,7 +1453,7 @@ export class Game {
       this.sendT -= dt;
       if (this.sendT <= 0 && me.alive) {
         this.sendT = SEND_RATE;
-        this.net.send({ t: 'st', x: +me.x.toFixed(2), y: +me.y.toFixed(2), z: +me.z.toFixed(2), yaw: +me.yaw.toFixed(3), pitch: +me.pitch.toFixed(3), c: me.crouch, w: me.weapon, s: +me.speed.toFixed(1), ma: +me.moveAngle.toFixed(2), g: me.onGround, wr: me.wr || 0, nd: NADE_KEYS.map(k => me.inv.nades[k]), inv: me.inv.slots.filter(Boolean).map(s => [s.key, s.rar || 0]) });
+        this.net.send({ t: 'st', x: +me.x.toFixed(2), y: +me.y.toFixed(2), z: +me.z.toFixed(2), yaw: +me.yaw.toFixed(3), pitch: +me.pitch.toFixed(3), c: me.crouch, w: me.weapon, s: +me.speed.toFixed(1), ma: +me.moveAngle.toFixed(2), g: me.onGround, wr: me.wr || 0, nd: NADE_KEYS.map(k => me.inv.nades[k]), inv: me.inv.slots.filter(Boolean).map(s => [s.key, s.rar || 0, s.att ? (s.att.sil ? 's' : '') + (s.att.scope ? 'l' : '') + (s.att.mag ? 'm' : '') : '']) });
       }
     }
 
@@ -1337,10 +1470,10 @@ export class Game {
     if (this.vm) {
       const inv = me.inv, slot = inv.slots[inv.cur];
       this.vm.setWeapon(me.weapon, me.wr || 0);
-      const scopedIn = this.input.aim && WEAPONS[me.weapon]?.scope && this.vm.ads > 0.85;
+      const scopedIn = this.input.aim && this.curStats(me)?.scope && this.vm.ads > 0.85;
       this.vm.update(dt, {
         aim: this.input.aim, speed: me.speed, onGround: me.onGround, crouch: me.crouch, sprint: this.input.sprint,
-        reload: inv.reloadT > 0 && slot ? 1 - inv.reloadT / wstats(slot.key, slot.rar).reload : -1,
+        reload: inv.reloadT > 0 && slot ? 1 - inv.reloadT / wstats(slot.key, slot.rar, slot.att).reload : -1,
         yaw: me.yaw, pitch: me.pitch, visible: me.alive && !scopedIn,
       });
     }
@@ -1370,6 +1503,7 @@ export class Game {
 
     this.updateNades(dt);
     this.updateFx(dt);
+    this.updateDoors(dt);
     this.updateCamera(dt);
     this.hud.update(this, dt);
     if (!this.skipRender) {
@@ -1408,12 +1542,12 @@ export class Game {
 
     // tir (manuel, ou automatique quand le viseur est sur un ennemi)
     const curSlot = inv.slots[inv.cur];
-    const curW = curSlot ? wstats(curSlot.key, curSlot.rar) : FIST;
+    const curW = curSlot ? wstats(curSlot.key, curSlot.rar, curSlot.att) : FIST;
     this.autoLock = inp.autoFire && canAct && me.alive ? this.enemyUnderCrosshair(me, curW) : null;
     const autoShoot = !!this.autoLock && inv.reloadT <= 0;
     if ((inp.fire || autoShoot) && canAct) {
       const slot = inv.slots[inv.cur];
-      const w = slot ? wstats(slot.key, slot.rar) : FIST;
+      const w = slot ? wstats(slot.key, slot.rar, slot.att) : FIST;
       if (w.auto || !this.fireLatch || autoShoot) {
         const dir = new THREE.Vector3();
         this.camera.getWorldDirection(dir);
@@ -1433,10 +1567,15 @@ export class Game {
     this.nearItem = near;
     if (near && canAct) {
       const slotEmpty = inv.slots.some(s => !s);
-      const auto = (near.kind === 'crate' && (slotEmpty || inv.slots.every(sl => !sl || WEAPONS[sl.key].type === 'pistol'))) || (near.kind === 'weapon' && slotEmpty && !inv.slots.some(s => s && s.key === near.weapon)) || (near.kind === 'nade' && inv.nades[near.nade] < NADES[near.nade].max) || near.kind === 'ammo' && inv.slots.some(s => s && !WEAPONS[s.key].melee) || (HEALS[near.kind] && me.hp < 100) || (near.kind === 'armor' && (near.ap ?? ARMOR_PTS[near.rar || 0]) > (me.ar || 0));
+      const auto = (near.kind === 'crate' && (slotEmpty || inv.slots.every(sl => !sl || WEAPONS[sl.key].type === 'pistol'))) || (near.kind === 'weapon' && slotEmpty && !inv.slots.some(s => s && s.key === near.weapon)) || (near.kind === 'nade' && inv.nades[near.nade] < NADES[near.nade].max) || near.kind === 'ammo' && inv.slots.some(s => s && !WEAPONS[s.key].melee) || (HEALS[near.kind] && me.hp < 100) || (near.kind === 'armor' && (near.ap ?? ARMOR_PTS[near.rar || 0]) > (me.ar || 0)) || (near.kind === 'att' && this.attSlot(me, near.att) >= 0);
       if (auto && (near.x - me.x) ** 2 + (near.z - me.z) ** 2 < (near.kind === 'crate' ? 1.25 * 1.25 : 1.1)) this.requestPickup(me, near);
       else if (inp.consume('pick')) this.requestPickup(me, near);
-    } else inp.consume('pick');
+    }
+    // portes : E pour ouvrir / fermer, V pour barricader
+    const nd = canAct ? this.nearestDoor(me) : null;
+    this.nearDoor = near ? null : nd;
+    if (inp.consume('pick') && this.nearDoor) this.requestDoor(me, this.nearDoor, 'toggle');
+    if (inp.consume('barr') && nd) this.requestDoor(me, nd, 'barr');
 
     // zone : dégâts appliqués par l'hôte
   }
@@ -1466,9 +1605,10 @@ export class Game {
       if (s && s.alive) target = s; else if (this.state === 'play') { this.nextSpectate(); }
       yaw = this.specYaw ?? me.yaw; pitch = this.specPitch ?? -0.3;
     }
-    const scoped = this.input.aim && me.alive && !!WEAPONS[me.weapon]?.scope;
+    const cst = this.curStats(me);
+    const scoped = this.input.aim && me.alive && !!cst?.scope;
     const aiming = this.input.aim && me.alive;
-    const wantFov = scoped ? WEAPONS[me.weapon].fov : aiming ? 55 : 72;
+    const wantFov = scoped ? cst.fov : aiming ? 55 : 72;
     this.camera.fov += (wantFov - this.camera.fov) * Math.min(1, dt * 14);
     this.camera.aspect = innerWidth / innerHeight;
     this.camera.updateProjectionMatrix();
@@ -1567,6 +1707,12 @@ export class Game {
   updateBot(e, dt) {
     const B = e.brain, inv = e.inv;
     inv.fireCd = Math.max(0, inv.fireCd - dt);
+    // portes : un bot ouvre une porte fermée, et défonce les planches d'une porte barricadée
+    const dr = this.map.doors.length ? this.nearestDoor(e, 1.25) : null;
+    if (dr && !dr.open) {
+      if (dr.barr > 0) { e.barrT = (e.barrT || 0) - dt; if (e.barrT <= 0) { e.barrT = 0.7; e.char.recoil = 1; this.doorDamage(dr.id, 18); } }
+      else if (performance.now() - (dr.closedAt || 0) > 1500) this.hostDoor(e.id, dr.id, 'toggle');
+    }
     this.tickReload(e, dt);
     const slot = inv.slots[inv.cur];
     const armed = !!slot;
@@ -1618,7 +1764,7 @@ export class Game {
       wantFace = tgt;
       B.reactT -= dt;
       if (!needWeapon) {
-        const w = wstats(slot.key, slot.rar);
+        const w = wstats(slot.key, slot.rar, slot.att);
         const ideal = w.melee ? 1.0 : w.pellets > 1 ? 4 : w.scope ? 18 : 9;
         if (!goal && d > ideal * 1.6) goal = { x: tgt.x, z: tgt.z };
         B.strafeT -= dt;
@@ -1670,7 +1816,7 @@ export class Game {
       let best = null, bd = needWeapon ? 40 : 14;
       for (const it of this.items.values()) {
         const worst = inv.slots.some(s => !s) ? 0 : Math.min(...inv.slots.map(s => wscore(s.key, s.rar)));
-        const useful = (it.kind === 'crate' && (needWeapon || inv.slots.some(s => !s) || worst < wscore('rifle', 1))) || (it.kind === 'weapon' && (needWeapon || (inv.slots.some(s => !s) && !inv.slots.some(s => s && s.key === it.weapon && (s.rar || 0) >= (it.rar || 0))) || wscore(it.weapon, it.rar || 0) > worst * 1.25)) || (HEALS[it.kind] && e.hp < (it.kind === 'bandage' ? 85 : 70)) || (it.kind === 'armor' && (it.ap ?? ARMOR_PTS[it.rar || 0]) > (e.ar || 0)) || (it.kind === 'ammo' && armed && !WEAPONS[slot.key].melee && slot.reserve < wstats(slot.key, slot.rar).mag) || (it.kind === 'nade' && inv.nades[it.nade] < 2);
+        const useful = (it.kind === 'crate' && (needWeapon || inv.slots.some(s => !s) || worst < wscore('rifle', 1))) || (it.kind === 'weapon' && (needWeapon || (inv.slots.some(s => !s) && !inv.slots.some(s => s && s.key === it.weapon && (s.rar || 0) >= (it.rar || 0))) || wscore(it.weapon, it.rar || 0) > worst * 1.25)) || (HEALS[it.kind] && e.hp < (it.kind === 'bandage' ? 85 : 70)) || (it.kind === 'armor' && (it.ap ?? ARMOR_PTS[it.rar || 0]) > (e.ar || 0)) || (it.kind === 'ammo' && armed && !WEAPONS[slot.key].melee && slot.reserve < wstats(slot.key, slot.rar, slot.att).mag) || (it.kind === 'nade' && inv.nades[it.nade] < 2) || (it.kind === 'att' && this.attSlot(e, it.att) >= 0);
         if (!useful) continue;
         const d = Math.hypot((it.ax ?? it.x) - e.x, (it.az ?? it.z) - e.z);
         if (d < bd && Math.hypot(it.x - z.cx, it.z - z.cz) < z.r) { bd = d; best = it; }

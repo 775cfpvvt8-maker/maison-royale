@@ -1,5 +1,5 @@
 // Interface en jeu (vie, munitions, minicarte, messages)
-import { WEAPONS, RARITIES, NADES, NADE_KEYS, HEALS, ARMOR_PTS } from './weapons.js';
+import { WEAPONS, RARITIES, NADES, NADE_KEYS, HEALS, ARMOR_PTS, ATTS, ATT_KEYS } from './weapons.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -52,7 +52,7 @@ export class Hud {
   update(game, dt) {
     this.t -= dt;
     const me = game.me;
-    const scoped = game.input.aim && me.alive && !!WEAPONS[me.weapon]?.scope;
+    const scoped = game.input.aim && me.alive && !!game.curStats(me)?.scope;
     $('scope').classList.toggle('on', scoped);
     $('autoTag').classList.toggle('on', game.input.autoFire && me.alive);
     $('crosshair').classList.toggle('locked', !!game.autoLock);
@@ -73,13 +73,13 @@ export class Hud {
 
     // armes
     const inv = me.inv;
-    const sig = inv.slots.map(s => s?.key).join() + inv.cur;
+    const sig = inv.slots.map(s => s ? s.key + JSON.stringify(s.att || '') : '').join() + inv.cur;
     if (sig !== this.lastSlots) {
       this.lastSlots = sig;
       for (let i = 0; i < 2; i++) {
         const s = inv.slots[i];
         const el = $('slot' + i);
-        el.textContent = s ? WEAPONS[s.key].name : 'Vide';
+        el.textContent = s ? WEAPONS[s.key].name + (s.att ? ' ' + ATT_KEYS.filter(a => s.att[a]).map(a => ATTS[a].icon).join('') : '') : 'Vide';
         el.style.color = s ? RARITIES[s.rar || 0].css : '#888';
         el.style.boxShadow = s ? 'inset 0 -4px 0 ' + RARITIES[s.rar || 0].css : '';
         el.classList.toggle('on', i === inv.cur);
@@ -132,12 +132,19 @@ export class Hud {
     const hint = $('pickupHint'), tp = $('tPick');
     if (it && me.alive) {
       const crate = it.kind === 'crate';
-      const label = crate ? "Caisse d'armes" : it.kind === 'weapon' ? `${WEAPONS[it.weapon].name} (${RARITIES[it.rar || 0].name})` : HEALS[it.kind] ? HEALS[it.kind].name : it.kind === 'armor' ? `Gilet pare-balles (${RARITIES[it.rar || 0].name}, ${it.ap ?? ARMOR_PTS[it.rar || 0]})` : 'Munitions';
+      const label = crate ? "Caisse d'armes" : it.kind === 'att' ? `${ATTS[it.att].icon} ${ATTS[it.att].name} (${ATTS[it.att].desc})` : it.kind === 'weapon' ? `${WEAPONS[it.weapon].name} (${RARITIES[it.rar || 0].name})${it.att ? ' ' + ATT_KEYS.filter(a => it.att[a]).map(a => ATTS[a].icon).join('') : ''}` : HEALS[it.kind] ? HEALS[it.kind].name : it.kind === 'armor' ? `Gilet pare-balles (${RARITIES[it.rar || 0].name}, ${it.ap ?? ARMOR_PTS[it.rar || 0]})` : 'Munitions';
       hint.style.display = game.input.touch ? 'none' : 'block';
       hint.textContent = crate ? `[E] Ouvrir : ${label}` : `[E] Ramasser : ${label}`;
       tp.textContent = (crate ? 'OUVRIR ' : 'RAMASSER ') + label.toUpperCase();
       tp.classList.add('show');
+    } else if (game.nearDoor && me.alive) {
+      const dr = game.nearDoor;
+      hint.style.display = game.input.touch ? 'none' : 'block';
+      hint.textContent = dr.barr > 0 ? `Porte barricadée 🪵 (${Math.ceil(dr.barr)} PV) : tire ou frappe dessus pour la casser` : dr.open ? '[E] Fermer la porte' : '[E] Ouvrir la porte · [V] Barricader 🪵';
+      tp.textContent = dr.barr > 0 ? 'BARRICADÉE 🪵' : dr.open ? 'FERMER LA PORTE' : 'OUVRIR LA PORTE';
+      tp.classList.add('show');
     } else { hint.style.display = 'none'; tp.classList.remove('show'); }
+    $('tBarr').classList.toggle('show', !!(game.nearDoor && me.alive && !game.nearDoor.open && !(game.nearDoor.barr > 0)));
 
     this.drawMinimap(game);
     this.tutoTick(game, dt);

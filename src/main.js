@@ -8,6 +8,7 @@ import { Hud } from './hud.js';
 import { Input } from './input.js';
 import { HostNet, ClientNet, makeCode, MAX_PLAYERS } from './net.js';
 import { initAudio, setGunSamples, setVolumes } from './audio.js';
+import { setMusic, setMusicVolumes } from './music.js';
 import { GUN_SAMPLES } from './weapons.js';
 setGunSamples(GUN_SAMPLES);
 import { PLAYER_COLORS, botName, isTouchDevice, mulberry32 } from './util.js';
@@ -56,7 +57,8 @@ $('name').value = settings.name;
 // ------------------------------------------------ réglages : volumes et sensibilités (sauvegardés)
 const OPTS = [
   // id, clé localStorage, défaut, affichage, application
-  ['volMaster', 'mr_volMaster', 100, v => v + ' %', v => setVolumes({ master: v / 100 })],
+  ['volMaster', 'mr_volMaster', 100, v => v + ' %', v => { setVolumes({ master: v / 100 }); setMusicVolumes({ master: v / 100 }); }],
+  ['volMusic', 'mr_volMusic', 60, v => v + ' %', v => setMusicVolumes({ music: v / 100 })],
   ['volGuns', 'mr_volGuns', 100, v => v + ' %', v => setVolumes({ guns: v / 100 })],
   ['volSteps', 'mr_volSteps', 100, v => v + ' %', v => setVolumes({ steps: v / 100 })],
   ['sens', 'mr_sens', 1, v => '×' + v.toFixed(1), v => { input.sens = v; }],
@@ -68,6 +70,13 @@ for (const [id, key, def, fmt, apply] of OPTS) {
   $(id).value = v0; $(id + 'V').textContent = fmt(v0); apply(v0);
   $(id).oninput = (e) => { const v = +e.target.value; $(id + 'V').textContent = fmt(v); apply(v); localStorage.setItem(key, v); };
 }
+// musique : calme au menu, tendue quand la zone se resserre / fin de partie, silence sinon
+setInterval(() => {
+  if (!game.running) return setMusic('menu');
+  const z = game.zone;
+  const tense = game.state === 'play' && z && (game.dm ? z.left > 0 && z.left < 60 : (z.shrinking || game.aliveCount() <= 3));
+  setMusic(tense ? 'combat' : null);
+}, 500);
 let settingsFrom = 'menu';
 const openSettings = (from) => { settingsFrom = from; show('settings'); };
 $('btnSettings').onclick = () => openSettings('menu');
@@ -104,8 +113,8 @@ document.querySelectorAll('#botStep button').forEach(b => b.onclick = () => {
 });
 $('name').oninput = (e) => { settings.name = e.target.value.trim(); localStorage.setItem('mr_name', settings.name); };
 $('controlsHelp').innerHTML = touch
-  ? 'Joystick à gauche pour bouger · glisse à droite pour viser · boutons TIR, RECHARGER, SAUT, VISER, ARME · TIR AUTO : tire tout seul quand le viseur est sur un ennemi · 💣 : lancer une grenade · ⇄ : changer de grenade'
-  : 'ZQSD / WASD : bouger · Souris : viser · Clic : tirer · Clic droit : viser<br>T : tir automatique · G : grenade · B : changer de grenade · R : recharger · Espace : sauter · E : ramasser · C : s\'accroupir · 1/2 ou molette : arme · Maj : courir · Échap : pause';
+  ? 'Joystick à gauche pour bouger · glisse à droite pour viser · boutons TIR, RECHARGER, SAUT, VISER, ARME · TIR AUTO : tire tout seul quand le viseur est sur un ennemi · 💣 : lancer une grenade · ⇄ : changer de grenade · près d\'une porte : OUVRIR / BARRICADER'
+  : 'ZQSD / WASD : bouger · Souris : viser · Clic : tirer · Clic droit : viser<br>T : tir automatique · G : grenade · B : changer de grenade · R : recharger · Espace : sauter · E : ramasser / ouvrir une porte · V : barricader · C : s\'accroupir · 1/2 ou molette : arme · Maj : courir · Échap : pause';
 
 function myName() { return (settings.name || 'Joueur').slice(0, 14); }
 

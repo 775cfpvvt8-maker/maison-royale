@@ -13,6 +13,19 @@ export const MAPS = {
   petite:  { cols: 3, rows: 2, size: [6.5, 8], yard: 8,  items: [2, 3], label: 'Petite maison' },
   moyenne: { cols: 4, rows: 3, size: [6.5, 8.5], yard: 10, items: [2, 3], label: 'Maison moyenne' },
   grande:  { cols: 6, rows: 4, size: [7, 9], yard: 12, items: [2, 4], label: 'Grande maison' },
+  // école : deux rangées de salles de part et d'autre d'un long couloir (cantine, gymnase, toilettes, direction)
+  ecole: { cols: 5, rows: 3, size: [7, 8.5], rowSizes: [[7, 8], [3.4, 3.8], [7, 8]], yard: 12, items: [2, 3], label: 'École',
+    layout: (i, j, r) => j === 1 ? 'couloir' : j === 0 ? ['classe', 'classe', 'cantine', 'cantine', 'classe'][i] : ['gymnase', 'gymnase', 'classe', 'bain', 'bureau'][i],
+    open: (a, b) => (a === b && ['couloir', 'cantine', 'gymnase'].includes(a)) ? true : undefined },
+  // supermarché : un grand hall de rayons ouvert, les caisses devant, la réserve et le bureau au fond
+  supermarche: { cols: 4, rows: 3, size: [9, 10.5], yard: 12, items: [3, 4], label: 'Supermarché',
+    layout: (i, j) => j === 0 ? ['caisse', 'caisse', 'caisse', 'bureau'][i] : j === 1 ? 'rayon' : ['reserve', 'rayon', 'rayon', 'reserve'][i],
+    open: (a, b) => (['rayon', 'caisse'].includes(a) && ['rayon', 'caisse'].includes(b)) ? true : (a === 'reserve' && b === 'reserve') ? false : undefined },
+  // manoir : beaucoup de grandes pièces luxueuses
+  manoir: { cols: 5, rows: 4, size: [7.5, 9.5], yard: 14, items: [2, 3], label: 'Manoir',
+    types: ['grandsalon', 'salleamanger', 'bibliotheque', 'chambre', 'chambre', 'bain', 'bureau', 'jeux', 'cuisine', 'hall'],
+    layout: (i, j, r, cfg) => (i === 2 && j <= 1) ? 'hall' : null,
+    open: (a, b) => (a === 'hall' && b === 'hall') ? true : undefined },
 };
 
 export const WALL_H = 3.1;
@@ -62,6 +75,11 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
   B.define('accent2', std({ ...T.plaster('#6b7a4f'), roughness: 0.9 }), 2.5);
   B.define('glass', new THREE.MeshStandardMaterial({ color: 0xa8d4f0, transparent: true, opacity: 0.18, roughness: 0.02, metalness: 0.9, depthWrite: false, envMapIntensity: 1.5 }), 1);
   B.define('doorWood', std({ ...T.woodPanel('#6b4527'), roughness: 0.6 }), 1.2);
+  // portes intérieures mobiles
+  const doors = [], doorGroup = new THREE.Group();
+  const doorTex = T.woodPanel('#6b4527');
+  const doorMat = std({ ...doorTex, roughness: 0.6 });
+  const knobGeo = new THREE.SphereGeometry(0.035, 10, 8), knobMat = std({ color: 0xc8a24a, roughness: 0.3, metalness: 0.9 });
   B.define('hedge', std({ ...T.leaves('#2f6b2a'), roughness: 1 }), 1.2);
   B.define('fence', std({ ...T.woodPanel('#9c7650'), roughness: 0.8 }), 1.5);
   B.define('dirt', std({ ...T.dirt(), roughness: 1 }), 1.5);
@@ -80,8 +98,8 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
 
   // ---------- dimensions des pièces
   const colW = [], rowD = [];
-  for (let i = 0; i < cfg.cols; i++) colW.push(Math.round(r.range(cfg.size[0], cfg.size[1]) * 2) / 2);
-  for (let j = 0; j < cfg.rows; j++) rowD.push(Math.round(r.range(cfg.size[0], cfg.size[1]) * 2) / 2);
+  for (let i = 0; i < cfg.cols; i++) { const sz = cfg.colSizes?.[i] || cfg.size; colW.push(Math.round(r.range(sz[0], sz[1]) * 2) / 2); }
+  for (let j = 0; j < cfg.rows; j++) { const sz = cfg.rowSizes?.[j] || cfg.size; rowD.push(Math.round(r.range(sz[0], sz[1]) * 2) / 2); }
   const W = colW.reduce((a, b) => a + b, 0), Dp = rowD.reduce((a, b) => a + b, 0);
   const X0 = -W / 2, Z0 = -Dp / 2;
   const colX = [X0]; colW.forEach(w => colX.push(colX[colX.length - 1] + w));
@@ -92,15 +110,18 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
     const accent = r() < 0.45;
     rooms.push({
       i, j, x0: colX[i], x1: colX[i + 1], z0: rowZ[j], z1: rowZ[j + 1],
-      type: ROOM_TYPES[Math.floor(r() * ROOM_TYPES.length)],
+      type: (cfg.types || ROOM_TYPES)[Math.floor(r() * (cfg.types || ROOM_TYPES).length)],
       paper: 'paint' + Math.floor(r() * PAINTS.length),
       accentSide: accent ? r.int(0, 3) : -1, accentMat: 'accent' + r.int(0, 2),
       rects: [],
     });
   }
-  rooms[0].type = 'salon';
-  if (rooms.length > 2) rooms[rooms.length - 1].type = 'cuisine';
-  if (rooms.length > 4) rooms[1].type = 'chambre';
+  if (cfg.layout) { for (const room of rooms) { const t = cfg.layout(room.i, room.j, r, cfg); if (t) room.type = t; } }
+  else {
+    rooms[0].type = 'salon';
+    if (rooms.length > 2) rooms[rooms.length - 1].type = 'cuisine';
+    if (rooms.length > 4) rooms[1].type = 'chambre';
+  }
   const roomAt = (i, j) => rooms[j * cfg.cols + i];
   // matériau de la face d'un mur vue depuis une pièce (side : 0 = mur -z, 1 = +z, 2 = -x, 3 = +x)
   const wallMat = (room, side) => (room.accentSide === side ? room.accentMat : room.paper);
@@ -113,7 +134,9 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
   const FAR = 400;
   B.box(-FAR, -0.5, -FAR, FAR, 0, FAR, [null, null, 'grass', null, null, null]);
   B.box(X0 - 1.4, 0, Z0 - 1.4, X0 + W + 1.4, 0.025, Z0 + Dp + 1.4, [null, null, 'path', null, null, null]);
-  const floorOf = { salon: 'wood0', cuisine: 'tileDark', chambre: r() < 0.5 ? 'wood2' : 'carpetB', bain: 'tile', bureau: 'wood1', jeux: 'carpetR', garage: 'concrete' };
+  const floorOf = { salon: 'wood0', cuisine: 'tileDark', chambre: r() < 0.5 ? 'wood2' : 'carpetB', bain: 'tile', bureau: 'wood1', jeux: 'carpetR', garage: 'concrete',
+    classe: 'wood1', couloir: 'tile', cantine: 'tileDark', gymnase: 'wood0', rayon: 'tile', caisse: 'tile', reserve: 'concrete',
+    grandsalon: 'wood2', salleamanger: 'wood0', bibliotheque: 'carpetR', hall: 'tileDark' };
   for (const room of rooms) B.box(room.x0, 0.025, room.z0, room.x1, 0.04, room.z1, [null, null, floorOf[room.type], null, null, null]);
   // son des pas selon le sol
   for (const room of rooms) { const f = floorOf[room.type]; room.step = f.startsWith('wood') ? 'wood' : f.startsWith('carpet') ? 'carpet' : f === 'concrete' ? 'concrete' : 'tile'; }
@@ -129,7 +152,7 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
     B.box(room.x1 - t - 0.05, WALL_H - 0.08, room.z0 + t, room.x1 - t, WALL_H, room.z1 - t, 'trim');
     // spots encastrés / plafonnier
     const cx = (room.x0 + room.x1) / 2, cz = (room.z0 + room.z1) / 2;
-    if (room.type === 'cuisine' || room.type === 'bureau' || room.type === 'garage' || room.type === 'bain') {
+    if (['cuisine', 'bureau', 'garage', 'bain', 'classe', 'couloir', 'cantine', 'gymnase', 'rayon', 'caisse', 'reserve'].includes(room.type)) {
       for (const ox of [-1.4, 1.4]) for (const oz of [-1.4, 1.4]) glow.cyl(0.09, 0.09, 0.02, 0xfff4d6, [cx + ox, WALL_H - 0.01, cz + oz], [0, 0, 0], 12);
     } else {
       glow.cyl(0.32, 0.32, 0.03, 0xfff4d6, [cx, WALL_H - 0.02, cz], [0, 0, 0], 24);
@@ -249,19 +272,41 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
       }
     }
   }
-  // battant de porte ouvert à 90°, charnière en "a", du côté side (-1 / +1)
+  // porte intérieure : battant qui pivote sur sa charnière en "a" (ouverte au départ, côté side -1 / +1)
+  // deux boîtes de collision : position ouverte (contre le mur) et fermée (dans l'ouverture), activées tour à tour
   function doorLeaf(a, b, c, axis, side) {
-    const L = b - a - 0.04, th = 0.045;
+    const L = b - a - 0.05, th = 0.05;
     const q0 = side < 0 ? c - WALL_T / 2 - L : c + WALL_T / 2, q1 = side < 0 ? c - WALL_T / 2 : c + WALL_T / 2 + L;
-    if (axis === 'x') { B.box(a + 0.01, 0.01, q0, a + 0.01 + th, DOOR_H - 0.03, q1, 'doorWood'); phys.add(a, 0, q0, a + 0.06, DOOR_H, q1).mat = 'w'; D.sphere(0.03, 0xc8a24a, [a + 0.08, 1.05, side < 0 ? q0 + 0.08 : q1 - 0.08], 1, 8); }
-    else { B.box(q0, 0.01, a + 0.01, q1, DOOR_H - 0.03, a + 0.01 + th, 'doorWood'); phys.add(q0, 0, a, q1, DOOR_H, a + 0.06).mat = 'w'; D.sphere(0.03, 0xc8a24a, [side < 0 ? q0 + 0.08 : q1 - 0.08, 1.05, a + 0.08], 1, 8); }
+    const id = doors.length;
+    const openBox = axis === 'x' ? phys.add(a, 0, q0, a + 0.06, DOOR_H, q1) : phys.add(q0, 0, a, q1, DOOR_H, a + 0.06);
+    const closedBox = axis === 'x' ? phys.add(a, 0, c - 0.05, b, DOOR_H, c + 0.05, { solid: false, bullet: false }) : phys.add(c - 0.05, 0, a, c + 0.05, DOOR_H, b, { solid: false, bullet: false });
+    openBox.mat = closedBox.mat = 'w'; openBox.door = closedBox.door = id;
+    // maillage : pivot à la charnière
+    const pivot = new THREE.Group();
+    const leaf = new THREE.Mesh(axis === 'x' ? new THREE.BoxGeometry(L, DOOR_H - 0.04, th) : new THREE.BoxGeometry(th, DOOR_H - 0.04, L), doorMat);
+    leaf.castShadow = leaf.receiveShadow = true;
+    if (axis === 'x') { pivot.position.set(a + 0.03, 0, c); leaf.position.set(L / 2 + 0.01, (DOOR_H - 0.04) / 2 + 0.01, 0); }
+    else { pivot.position.set(c, 0, a + 0.03); leaf.position.set(0, (DOOR_H - 0.04) / 2 + 0.01, L / 2 + 0.01); }
+    pivot.add(leaf);
+    for (const sd of [-1, 1]) {
+      const knob = new THREE.Mesh(knobGeo, knobMat);
+      if (axis === 'x') knob.position.set(L - 0.07, 1.05, sd * (th / 2 + 0.03)); else knob.position.set(sd * (th / 2 + 0.03), 1.05, L - 0.07);
+      pivot.add(knob);
+    }
+    // angle ouvert : le battant se range contre le mur, du côté "side"
+    const openAng = axis === 'x' ? (side > 0 ? -Math.PI / 2 : Math.PI / 2) : (side > 0 ? Math.PI / 2 : -Math.PI / 2);
+    pivot.rotation.y = openAng;
+    doorGroup.add(pivot);
+    const cx = axis === 'x' ? (a + b) / 2 : c, cz = axis === 'x' ? c : (a + b) / 2;
+    doors.push({ id, axis, a, b, c, side, L, pivot, openBox, closedBox, openAng, ang: openAng, open: true, barr: 0, x: cx, z: cz });
   }
 
   // murs intérieurs
   for (let j = 0; j < cfg.rows; j++) for (let i = 0; i < cfg.cols - 1; i++) {
     const x = colX[i + 1], za = rowZ[j], zb = rowZ[j + 1];
     const a = roomAt(i, j), b = roomAt(i + 1, j);
-    if (r() < 0.12 && a.type !== 'bain' && b.type !== 'bain') { doorZones.push({ x0: x - 1.4, x1: x + 1.4, z0: za, z1: zb }); continue; }
+    const opn = cfg.open?.(a.type, b.type) ?? cfg.open?.(b.type, a.type);
+    if (opn === true || (opn == null && r() < 0.12 && a.type !== 'bain' && b.type !== 'bain')) { doorZones.push({ x0: x - 1.4, x1: x + 1.4, z0: za, z1: zb }); continue; }
     const ops = [{ at: r.range(za + 1.5, zb - 1.5), w: DOOR_W, kind: 'door' }];
     if (r() < 0.2) ops.push({ at: ops[0].at < (za + zb) / 2 ? zb - 1.3 : za + 1.3, w: 1.1, kind: 'door' });
     wallZ(x, za, zb, ops, wallMat(a, 3), wallMat(b, 2), 0, r() < 0.5 ? -1 : 1);
@@ -269,7 +314,8 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
   for (let j = 0; j < cfg.rows - 1; j++) for (let i = 0; i < cfg.cols; i++) {
     const z = rowZ[j + 1], xa = colX[i], xb = colX[i + 1];
     const a = roomAt(i, j), b = roomAt(i, j + 1);
-    if (r() < 0.12 && a.type !== 'bain' && b.type !== 'bain') { doorZones.push({ x0: xa, x1: xb, z0: z - 1.4, z1: z + 1.4 }); continue; }
+    const opn = cfg.open?.(a.type, b.type) ?? cfg.open?.(b.type, a.type);
+    if (opn === true || (opn == null && r() < 0.12 && a.type !== 'bain' && b.type !== 'bain')) { doorZones.push({ x0: xa, x1: xb, z0: z - 1.4, z1: z + 1.4 }); continue; }
     wallX(z, xa, xb, [{ at: r.range(xa + 1.5, xb - 1.5), w: DOOR_W, kind: 'door' }], wallMat(a, 1), wallMat(b, 0), 0, r() < 0.5 ? -1 : 1);
   }
   // murs extérieurs : enduit blanc + bardage bois sur certaines travées
@@ -411,6 +457,21 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
     return null;
   }
   const put = (geo, cx, cz, rot) => { D.addBuilt(geo, [cx, 0.04, cz], rot); geo.dispose(); };
+  // place des meubles identiques en grille régulière dans une pièce (tables d'élèves, caisses…)
+  function gridPlace(room, w, d, gapX, gapZ, fn, margin = 1.3) {
+    const W2 = room.x1 - room.x0 - 2 * margin, D2 = room.z1 - room.z0 - 2 * margin;
+    const nx = Math.max(0, Math.floor((W2 + gapX) / (w + gapX))), nz = Math.max(0, Math.floor((D2 + gapZ) / (d + gapZ)));
+    const ox = room.x0 + margin + (W2 - (nx * w + (nx - 1) * gapX)) / 2, oz = room.z0 + margin + (D2 - (nz * d + (nz - 1) * gapZ)) / 2;
+    for (let a = 0; a < nx; a++) for (let b = 0; b < nz; b++) {
+      const x = ox + a * (w + gapX), z = oz + b * (d + gapZ);
+      const rect = { x0: x, x1: x + w, z0: z, z1: z + d };
+      if (doorZones.some(q => overlaps(q, rect))) continue;
+      const pad = { x0: x - 0.3, x1: x + w + 0.3, z0: z - 0.3, z1: z + d + 0.3 };
+      if (room.rects.some(q => overlaps(q, pad))) continue;
+      room.rects.push(rect);
+      fn(rect, x + w / 2, z + d / 2);
+    }
+  }
   const box = (rc, h, opts) => solid(rc.x0, 0, rc.z0, rc.x1, h, rc.z1, opts);
   const along = (dir) => dir === 0 || dir === 2;
 
@@ -511,6 +572,127 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
     barrel(room) {
       placeAgainstWall(room, 0.62, 0.62, (rc, dir, cx, cz) => { put(P.barrel(r.pick([0x2e6da4, 0xc0392b, 0x4b5a2a])), cx, cz, 0); box(rc, 0.9).mat = 'm'; });
     },
+    // ---- école
+    board(room) {   // tableau vert au mur
+      placeAgainstWall(room, 2.8, 0.12, (rc, dir, cx, cz) => {
+        const a = along(dir), off = [[0, 0.05], [0.05, 0], [0, -0.05], [-0.05, 0]][dir];
+        D.box(a ? 2.8 : 0.04, 1.15, a ? 0.04 : 2.8, 0x2f5a43, [cx + off[0] * 0, 1.55, cz + off[1] * 0]);
+        D.box(a ? 2.9 : 0.06, 0.06, a ? 0.08 : 2.9, 0xb9a27a, [cx, 0.95, cz]);
+        D.box(a ? 2.95 : 0.05, 1.25, a ? 0.03 : 2.95, 0x9b7b52, [cx - off[0] * 0.4, 1.55, cz - off[1] * 0.4]);
+      }, 16, true);
+    },
+    pupils(room) {  // rangées de tables d'élèves avec chaises
+      gridPlace(room, 1.15, 0.55, 0.9, 1.25, (rc, cx, cz) => {
+        D.box(1.15, 0.04, 0.55, 0xd9c7a0, [cx, 0.74, cz]);
+        for (const sx of [-0.52, 0.52]) for (const sz of [-0.22, 0.22]) D.box(0.04, 0.72, 0.04, 0x55606b, [cx + sx, 0.37, cz + sz]);
+        for (const sx of [-0.3, 0.3]) put(P.chair(0x3d6fa8), cx + sx, cz + 0.55, 0);
+        solid(rc.x0, 0, rc.z0, rc.x1, 0.76, rc.z1, { bullet: false });
+      });
+    },
+    lockers(room) {  // casiers métalliques
+      const n = r.int(3, 5), w = n * 0.42;
+      placeAgainstWall(room, w, 0.45, (rc, dir, cx, cz) => {
+        const a = along(dir), col = r.pick([0x3d6fa8, 0xc0392b, 0x2e8b57, 0xd4a017]);
+        for (let k = 0; k < n; k++) {
+          const o = -w / 2 + 0.21 + k * 0.42;
+          D.box(a ? 0.4 : 0.45, 1.9, a ? 0.45 : 0.4, col, [a ? cx + o : cx, 0.95, a ? cz : cz + o]);
+          D.box(a ? 0.06 : 0.47, 0.12, a ? 0.47 : 0.06, 0xdddddd, [a ? cx + o + 0.12 : cx, 1.2, a ? cz : cz + o + 0.12]);
+        }
+        box(rc, 1.9).mat = 'm';
+      }, 20, true);
+    },
+    canteen(room) {  // longues tables avec bancs
+      const place = (rc, cx, cz) => {
+        D.box(2.4, 0.05, 0.8, 0xe6e1d6, [cx, 0.74, cz]);
+        for (const sx of [-1.1, 1.1]) D.box(0.06, 0.72, 0.7, 0x6d747c, [cx + sx, 0.37, cz]);
+        for (const sz of [-0.62, 0.62]) { D.box(2.3, 0.05, 0.3, 0x3d6fa8, [cx, 0.44, cz + sz]); D.box(0.05, 0.42, 0.25, 0x6d747c, [cx - 1, 0.21, cz + sz]); D.box(0.05, 0.42, 0.25, 0x6d747c, [cx + 1, 0.21, cz + sz]); }
+        solid(rc.x0, 0, rc.z0 - 0.5, rc.x1, 0.47, rc.z1 + 0.5, { bullet: false });
+        solid(rc.x0, 0, rc.z0, rc.x1, 0.77, rc.z1, { bullet: false });
+      };
+      // placement glouton sur une grille fine : évite les passages ouverts et les portes
+      let n = 0;
+      for (let z = room.z0 + 1.0; z + 0.8 <= room.z1 - 1.0 && n < 5; z += 0.3) {
+        for (let x = room.x0 + 0.7; x + 2.4 <= room.x1 - 0.7 && n < 5; x += 0.3) {
+          const rect = { x0: x, x1: x + 2.4, z0: z, z1: z + 0.8 };
+          const pad = { x0: x - 0.7, x1: x + 3.1, z0: z - 1.0, z1: z + 1.8 };
+          if (doorZones.some(q => overlaps(q, rect)) || room.rects.some(q => overlaps(q, pad))) continue;
+          room.rects.push(rect); place(rect, x + 1.2, z + 0.4); n++;
+        }
+      }
+    },
+    hoop(room) {  // panneaux de basket aux deux bouts
+      const cx = (room.x0 + room.x1) / 2, cz = (room.z0 + room.z1) / 2, t = WALL_T / 2;
+      const alongXr = room.x1 - room.x0 > room.z1 - room.z0;
+      for (const s of [-1, 1]) {
+        if (alongXr) { const x = s < 0 ? room.x0 + t + 0.06 : room.x1 - t - 0.06; D.box(0.05, 1.05, 1.8, 0xf4f4f4, [x, 2.75, cz]); D.cyl(0.23, 0.23, 0.03, 0xe67e22, [x - s * 0.3, 2.35, cz], [0, 0, 0], 16); }
+        else { const z = s < 0 ? room.z0 + t + 0.06 : room.z1 - t - 0.06; D.box(1.8, 1.05, 0.05, 0xf4f4f4, [cx, 2.75, z]); D.cyl(0.23, 0.23, 0.03, 0xe67e22, [cx, 2.35, z - s * 0.3], [0, 0, 0], 16); }
+      }
+      D.cyl(1.6, 1.6, 0.005, 0xc0392b, [cx, 0.045, cz], [0, 0, 0], 32);
+    },
+    mats(room) {  // tapis de sport empilés (couvert bas)
+      for (let k = 0; k < 3; k++) placeFree(room, 2.0, 1.0, (rc, cx, cz) => {
+        const h = r.pick([0.3, 0.6, 0.9]);
+        for (let y = 0; y < h - 0.01; y += 0.3) D.box(2.0, 0.28, 1.0, y % 0.6 < 0.1 ? 0x2f6fb5 : 0x3b82c4, [cx, y + 0.14, cz]);
+        box(rc, h);
+      }, 12, 1.0);
+    },
+    // ---- supermarché
+    aisles(room) {  // longues étagères de produits, en rangées parallèles
+      const m = 1.55, alongXr = room.x1 - room.x0 >= room.z1 - room.z0;
+      const L = (alongXr ? room.x1 - room.x0 : room.z1 - room.z0) - 2 * m;
+      const span = alongXr ? room.z1 - room.z0 : room.x1 - room.x0;
+      const nRows = Math.max(1, Math.floor((span - 1.6) / 2.6));
+      const cols = [0xe74c3c, 0xf1c40f, 0x27ae60, 0x2980b9, 0xe67e22, 0x8e44ad, 0xecf0f1, 0x16a085];
+      for (let k = 0; k < nRows; k++) {
+        const q = (alongXr ? room.z0 : room.x0) + (span - (nRows - 1) * 2.6) / 2 + k * 2.6;
+        // trou au milieu de chaque rangée, pour circuler
+        const gap = r() < 0.6 ? 1.4 : 0;
+        const segs = gap ? [[0, L / 2 - gap / 2], [L / 2 + gap / 2, L]] : [[0, L]];
+        for (const [s0, s1] of segs) {
+          const len = s1 - s0, mid = (alongXr ? room.x0 : room.z0) + m + (s0 + s1) / 2;
+          const rc = alongXr ? { x0: mid - len / 2, x1: mid + len / 2, z0: q - 0.35, z1: q + 0.35 } : { x0: q - 0.35, x1: q + 0.35, z0: mid - len / 2, z1: mid + len / 2 };
+          if (doorZones.some(z => overlaps(z, rc))) continue;
+          room.rects.push({ ...rc, tall: true });
+          const cx = (rc.x0 + rc.x1) / 2, cz = (rc.z0 + rc.z1) / 2;
+          D.box(alongXr ? len : 0.7, 0.08, alongXr ? 0.7 : len, 0x8a9099, [cx, 0.05, cz]);
+          D.box(alongXr ? len : 0.06, 1.75, alongXr ? 0.06 : len, 0x9aa1aa, [cx, 0.9, cz]);
+          for (const y of [0.45, 0.95, 1.45]) {
+            D.box(alongXr ? len : 0.7, 0.03, alongXr ? 0.7 : len, 0xbfc5cc, [cx, y, cz]);
+            // produits colorés de chaque côté
+            const n = Math.max(1, Math.floor(len / 0.35));
+            for (let p = 0; p < n; p++) {
+              if (r() < 0.12) continue;
+              const o = -len / 2 + 0.18 + p * (len - 0.36) / Math.max(1, n - 1), h = r.range(0.18, 0.4), c = cols[Math.floor(r() * cols.length)];
+              for (const sd of [-0.18, 0.18]) D.box(alongXr ? 0.28 : 0.26, h, alongXr ? 0.26 : 0.28, c, alongXr ? [cx + o, y + 0.015 + h / 2, cz + sd] : [cx + sd, y + 0.015 + h / 2, cz + o]);
+            }
+          }
+          solid(rc.x0, 0, rc.z0, rc.x1, 1.8, rc.z1);
+        }
+      }
+    },
+    checkout(room) {  // caisses enregistreuses
+      gridPlace(room, 0.8, 2.2, 1.6, 9, (rc, cx, cz) => {
+        D.box(0.8, 0.9, 2.2, 0x34495e, [cx, 0.45, cz]);
+        D.box(0.5, 0.03, 1.4, 0x222222, [cx, 0.915, cz - 0.3]);
+        D.box(0.35, 0.25, 0.3, 0x2c3e50, [cx, 1.05, cz + 0.75]);
+        D.box(0.3, 0.2, 0.03, 0x7fdbff, [cx, 1.25, cz + 0.75]);
+        D.cyl(0.03, 0.03, 1.2, 0xbdc3c7, [cx, 1.5, cz + 1.0], [0, 0, 0], 6);
+        glow.box(0.25, 0.2, 0.05, 0x2ecc71, [cx, 2.2, cz + 1.0]);
+        box(rc, 0.92).mat = 'm';
+      }, 1.0);
+    },
+    // ---- manoir
+    fireplace(room) {  // cheminée en pierre
+      placeAgainstWall(room, 1.8, 0.5, (rc, dir, cx, cz) => {
+        const a = along(dir);
+        D.box(a ? 1.8 : 0.5, 1.2, a ? 0.5 : 1.8, 0xb8ad9c, [cx, 0.6, cz]);
+        D.box(a ? 2.0 : 0.6, 0.1, a ? 0.6 : 2.0, 0x7a6a55, [cx, 1.25, cz]);
+        const f = [[0, 0.26], [0.26, 0], [0, -0.26], [-0.26, 0]][dir];
+        D.box(a ? 0.9 : 0.02, 0.7, a ? 0.02 : 0.9, 0x1c1a18, [cx + f[0], 0.45, cz + f[1]]);
+        glow.box(a ? 0.6 : 0.03, 0.22, a ? 0.03 : 0.6, 0xff8a2a, [cx + f[0] * 1.04, 0.25, cz + f[1] * 1.04]);
+        box(rc, 1.25);
+      }, 16, true);
+    },
     plant(room) {
       placeAgainstWall(room, 0.45, 0.45, (rc, dir, cx, cz) => { put(P.plant(r, r() < 0.5), cx, cz, r() * 6); solid(cx - 0.2, 0, cz - 0.2, cx + 0.2, 0.5, cz + 0.2); });
     },
@@ -573,6 +755,20 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
       case 'bureau': F.desk(room); F.shelf(room); F.shelf(room); F.crates(room, 1); F.plant(room); break;
       case 'jeux': F.pool(room); F.sofa(room); F.tv(room); F.arcade(room); break;
       case 'garage': if (room.x1 - room.x0 > 4.2 && room.z1 - room.z0 > 6.4) F.car(room); F.crates(room, 3); F.garageShelf(room); F.barrel(room); break;
+      // école
+      case 'classe': F.board(room); F.desk(room); F.pupils(room); F.shelf(room); F.plant(room); break;
+      case 'couloir': F.lockers(room); F.lockers(room); F.plant(room); break;
+      case 'cantine': F.canteen(room); F.kitchen(room); break;
+      case 'gymnase': F.hoop(room); F.mats(room); F.crates(room, 1); break;
+      // supermarché
+      case 'rayon': F.aisles(room); break;
+      case 'caisse': F.checkout(room); F.plant(room); break;
+      case 'reserve': F.crates(room, 4); F.garageShelf(room); F.garageShelf(room); F.barrel(room); F.barrel(room); break;
+      // manoir
+      case 'grandsalon': F.sofa(room); F.sofa(room); F.coffee(room); F.fireplace(room); F.lamp(room); F.lamp(room); F.plant(room); F.plant(room); break;
+      case 'salleamanger': F.dining(room); F.dining(room); F.shelf(room); F.plant(room); break;
+      case 'bibliotheque': for (let k = 0; k < 6; k++) F.shelf(room); F.desk(room); F.lamp(room); F.sofa(room); break;
+      case 'hall': F.plant(room); F.plant(room); F.lamp(room); F.coffee(room); break;
     }
     if (r() < 0.5) F.crates(room, 1);
     // tableaux aux murs
@@ -795,6 +991,7 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
   const floorItem = (id, p, healP) => {
     const x = r();
     if (x < 0.1) { const q = r(); return { id, kind: 'armor', rar: q < 0.6 ? 0 : q < 0.88 ? 1 : q < 0.97 ? 2 : 3, x: p.x, z: p.z }; }
+    if (x > 0.955) return { id, kind: 'att', att: ['sil', 'scope', 'mag'][Math.floor(r() * 3)], x: p.x, z: p.z };
     if (x < 0.1 + healP * 0.9) { const q = r(); return { id, kind: q < 0.45 ? 'bandage' : q < 0.85 ? 'med' : 'bigmed', x: p.x, z: p.z }; }
     return { id, kind: 'ammo', x: p.x, z: p.z };
   };
@@ -840,9 +1037,9 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
   while (spawns.length < 12) spawns.push(freePoints[Math.floor(r() * freePoints.length)]);
 
   return {
-    key: mapKey, label: cfg.label, group, roofGroup, phys, nav, items, spawns, bounds, rooms, windows, glassMesh,
+    key: mapKey, label: cfg.label, group, roofGroup, phys, doors, doorGroup, nav, items, spawns, bounds, rooms, windows, glassMesh,
     house: { x0: X0, x1: X0 + W, z0: Z0, z1: Z0 + Dp },
-    wallsForMinimap: phys.boxes.filter(b => b.maxY > 2 && b.maxY < WALL_H + 0.1 && b.solid && b.bullet),
+    wallsForMinimap: phys.boxes.filter(b => b.maxY > 2 && b.maxY < WALL_H + 0.1 && b.solid && b.bullet && b.door == null),
     nextItemId: itemId + 1000,
     randomFreePoint: (rr = Math.random) => freePoints[Math.floor(rr() * freePoints.length)],
   };

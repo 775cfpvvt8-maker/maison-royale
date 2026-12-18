@@ -86,9 +86,9 @@
           <button data-v="petite">Petite maison</button>
           <button data-v="moyenne" class="on">Maison moyenne</button>
           <button data-v="grande">Grande maison</button>
-          <button data-v="ecole" class="soon hidden">École</button>
-          <button data-v="supermarche" class="soon hidden">Supermarché</button>
-          <button data-v="manoir" class="soon hidden">Manoir</button>
+          <button data-v="ecole">École</button>
+          <button data-v="supermarche">Supermarché</button>
+          <button data-v="manoir">Manoir</button>
         </div>
       </div>
 
@@ -195,6 +195,7 @@
       <button class="tbtn" id="tAim">VISER</button>
       <button class="tbtn" id="tSwap">ARME</button>
       <button class="tbtn" id="tPick">RAMASSER</button>
+      <button class="tbtn" id="tBarr">🪵<br>BARRICADER</button>
       <button class="tbtn" id="tCrouch">ACCROUPI</button>
       <button class="tbtn" id="tAuto">TIR<br>AUTO</button>
       <button class="tbtn" id="tNade">💣<br><span id="tNadeN">0</span></button>
@@ -235,6 +236,9 @@
       <h3 class="sub">🔊 Son</h3>
       <label class="field slider">Volume général <b id="volMasterV"></b>
         <input type="range" id="volMaster" min="0" max="100" step="5" />
+      </label>
+      <label class="field slider">Musique <b id="volMusicV"></b>
+        <input type="range" id="volMusic" min="0" max="100" step="5" />
       </label>
       <label class="field slider">Armes (tirs, rechargements) <b id="volGunsV"></b>
         <input type="range" id="volGuns" min="0" max="100" step="5" />

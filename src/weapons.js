@@ -137,10 +137,28 @@ const RL_SAMPLES = ['magout', 'magin', 'slide', 'bolt', 'pump', 'shellin', 'shel
 export const GUN_SAMPLES = [...RL_SAMPLES, ...new Set([...Object.values(GUN_SFX), ...Object.values(MELEE_SFX).flat(), FIST.swing, FIST.hitSfx, ...Object.values(FX)].map(v => v[0]))];
 export const WEAPON_KEYS = Object.keys(WEAPONS);
 
-// caractéristiques réelles d'une arme selon sa rareté
+// ------------------------------------------------------------------ accessoires (trouvés dans les caisses)
+export const ATTS = {
+  sil:   { name: 'Silencieux', icon: '🔇', color: 0x8d96a8, css: '#b9c2d3', desc: 'tirs discrets' },
+  scope: { name: 'Lunette', icon: '🔭', color: 0x4da6ff, css: '#6fb6ff', desc: 'zoom ×2,5 en visant' },
+  mag:   { name: 'Chargeur XL', icon: '🧰', color: 0xffb02e, css: '#ffc23a', desc: '+50 % de balles' },
+};
+export const ATT_KEYS = Object.keys(ATTS);
+// cet accessoire va-t-il sur cette arme ?
+export function attOk(key, a) {
+  const W = WEAPONS[key];
+  if (!W || W.melee || !ATTS[a]) return false;
+  if (a === 'sil') return !W.quiet && W.type !== 'shotgun';
+  if (a === 'scope') return !W.scope && W.type !== 'shotgun' && W.type !== 'pistol';
+  return true;
+}
+export const rollAtt = () => ATT_KEYS[Math.floor(Math.random() * ATT_KEYS.length)];
+
+// caractéristiques réelles d'une arme selon sa rareté (et ses accessoires)
 const statCache = new Map();
-export function wstats(key, rar = 0) {
-  const ck = key + ':' + rar;
+export function wstats(key, rar = 0, att = null) {
+  const ak = att ? (att.sil ? 's' : '') + (att.scope ? 'l' : '') + (att.mag ? 'm' : '') : '';
+  const ck = key + ':' + rar + ':' + ak;
   let st = statCache.get(ck);
   if (st) return st;
   const b = WEAPONS[key], R = RARITIES[rar] || RARITIES[0];
@@ -149,6 +167,11 @@ export function wstats(key, rar = 0) {
     dmg: b.dmg * R.dmg, rate: b.rate * R.rate, spread: b.spread * R.spread, reload: b.reload * R.reload, range: b.range * R.range,
     mag: Math.max(b.mag, Math.round(b.mag * R.mag)), reserve: Math.max(b.reserve, Math.round(b.reserve * R.mag)),
   };
+  if (ak) {
+    if (att.sil && attOk(key, 'sil')) { st.quiet = true; st.supAtt = true; st.dmg *= 0.92; st.range *= 0.9; }
+    if (att.scope && attOk(key, 'scope')) { st.scope = true; st.zoom = 0.45; st.fov = 30; st.spread *= 0.8; st.scopeAtt = true; }
+    if (att.mag && attOk(key, 'mag')) { st.mag = Math.round(st.mag * 1.5); st.reload *= 1.1; }
+  }
   statCache.set(ck, st);
   return st;
 }
@@ -481,6 +504,26 @@ export function pickupModel(item) {
     for (let i = 0; i < Math.min(3, item.n || 1); i++) { const m = nadeMesh(item.nade); m.scale.setScalar(1.8); m.position.set((i - 0.5) * 0.16, 0.2, (i % 2) * 0.08); holder.add(m); }
     g.add(holder);
     color = NADES[item.nade]?.color ?? 0x88aa55;
+  } else if (item.kind === 'att') {
+    const A = ATTS[item.att] || ATTS.sil;
+    color = A.color;
+    const holder = new THREE.Group(), dark = new THREE.MeshStandardMaterial({ color: 0x23262c, roughness: 0.5, metalness: 0.7 });
+    const acc = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.35, roughness: 0.4, metalness: 0.5 });
+    if (item.att === 'sil') {
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.42, 16), dark); m.rotation.z = Math.PI / 2; holder.add(m);
+      const r = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 0.05, 16), acc); r.rotation.z = Math.PI / 2; r.position.x = 0.15; holder.add(r);
+    } else if (item.att === 'scope') {
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.34, 16), dark); m.rotation.z = Math.PI / 2; holder.add(m);
+      for (const x of [-0.17, 0.17]) { const l = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.06, 0.08, 16), dark); l.rotation.z = Math.PI / 2; l.position.x = x; holder.add(l);
+        const gl = new THREE.Mesh(new THREE.CircleGeometry(0.06, 16), acc); gl.position.x = x + Math.sign(x) * 0.041; gl.rotation.y = Math.sign(x) * Math.PI / 2; holder.add(gl); }
+      const mt = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.05, 0.05), dark); mt.position.y = -0.06; holder.add(mt);
+    } else {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.36, 0.05), dark); m.rotation.z = 0.18; holder.add(m);
+      const b = new THREE.Mesh(new THREE.BoxGeometry(0.105, 0.06, 0.055), acc); b.position.y = -0.15; b.rotation.z = 0.18; holder.add(b);
+    }
+    holder.position.y = 0.28; holder.scale.setScalar(1.3);
+    holder.traverse(o => { if (o.isMesh) o.castShadow = true; });
+    g.add(holder);
   } else if (item.kind === 'armor') {
     const holder = new THREE.Group();
     const m = new THREE.Mesh(pickupGeos().armor, wMatGet()); m.castShadow = true; holder.add(m);
