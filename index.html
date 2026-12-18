@@ -8,7 +8,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="description" content="Maison Royale : jeu de battle royale 3D gratuit en ligne, dans une maison. Joue seul contre des bots ou jusqu'à 10 amis, sur téléphone ou ordinateur, sans téléchargement." />
   <title>Maison Royale – Jeu battle royale 3D gratuit en ligne</title>
-  <meta name="claude:search" content="Maison Royale est un jeu de tir battle royale en 3D qui se joue dans une maison générée au hasard. On choisit une petite, moyenne ou grande maison, on ajoute des bots, on ouvre des caisses d'armes (37 armes, de Commune à Mythique) et on reste dans la zone qui rétrécit. Jouable au clavier et à la souris ou sur téléphone avec joystick et boutons tactiles." />
+  <meta name="claude:search" content="Maison Royale est un jeu de tir battle royale en 3D qui se joue dans une maison générée au hasard. On choisit une petite, moyenne ou grande maison, on ajoute des bots, on ouvre des caisses d'armes (45 armes dont des armes de corps à corps, de Commune à Mythique, et des grenades) et on reste dans la zone qui rétrécit. Jouable au clavier et à la souris ou sur téléphone avec joystick et boutons tactiles." />
   <meta name="google-site-verification" content="pmDS4JRXmPriT_TxPKP42ymA_xuxkDpWDLG2ErPHMOc" />
   <link rel="canonical" href="https://775cfpvvt8-maker.github.io/maison-royale/" />
   <meta name="robots" content="index, follow" />
@@ -44,14 +44,14 @@
     "offers": { "@type": "Offer", "price": "0", "priceCurrency": "EUR" }
   }
   </script>
-  <script type="module" crossorigin src="./assets/index-BEXKq8Ff.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-Bq57lie6.css">
+  <script type="module" crossorigin src="./assets/index-D3Rwr7ES.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-6hkdX8lI.css">
 </head>
 <body>
   <canvas id="game"></canvas>
   <noscript>
     <h1>Maison Royale – jeu battle royale 3D gratuit</h1>
-    <p>Maison Royale est un jeu de tir battle royale en 3D qui se joue directement dans le navigateur, sur téléphone ou ordinateur. Choisis une petite, moyenne ou grande maison, ouvre des caisses pour trouver 37 armes au hasard (pistolets, mitraillettes, fusils à pompe, fusils d'assaut, mitrailleuses, snipers) en rareté Commune, Rare, Légendaire ou Mythique, reste dans la zone et sois le dernier survivant. Joue seul contre des bots ou en ligne jusqu'à 10 joueurs avec un code de partie. Active JavaScript pour jouer.</p>
+    <p>Maison Royale est un jeu de tir battle royale en 3D qui se joue directement dans le navigateur, sur téléphone ou ordinateur. Choisis une petite, moyenne ou grande maison, ouvre des caisses pour trouver 45 armes au hasard (pistolets, mitraillettes, fusils à pompe, fusils d'assaut, mitrailleuses, snipers, couteau, katana, hache…) et des grenades en rareté Commune, Rare, Légendaire ou Mythique, reste dans la zone et sois le dernier survivant. Joue seul contre des bots ou en ligne jusqu'à 10 joueurs avec un code de partie. Active JavaScript pour jouer.</p>
   </noscript>
 
   <!-- ====== MENU ====== -->
@@ -142,6 +142,7 @@
       <div id="hpWrap"><div id="hpBar"></div><span id="hpText">100</span></div>
       <div id="slots"><div class="slot" id="slot0"></div><div class="slot" id="slot1"></div></div>
       <div id="ammo"><b id="ammoMag">-</b><span id="ammoRes"></span></div>
+      <div id="nadeBox" title="G : lancer · B : changer"><i id="nadeIcon"></i><b id="nadeCount">0</b><small id="nadeName">Grenade</small></div>
     </div>
     <div id="pickupHint"></div>
     <button id="btnPause" class="small">☰</button>
@@ -158,6 +159,8 @@
       <button class="tbtn" id="tPick">RAMASSER</button>
       <button class="tbtn" id="tCrouch">ACCROUPI</button>
       <button class="tbtn" id="tAuto">TIR<br>AUTO</button>
+      <button class="tbtn" id="tNade">💣<br><span id="tNadeN">0</span></button>
+      <button class="tbtn" id="tNadeSel">⇄</button>
     </div>
   </div>
 
