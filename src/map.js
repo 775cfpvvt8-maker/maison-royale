@@ -519,6 +519,49 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
     else { solid(cx - 2.15, 0.3, cz - 0.9, cx + 2.15, 0.95, cz + 0.9); solid(cx - 1.3, 0.95, cz - 0.8, cx + 0.9, 1.45, cz + 0.8); solid(cx - 2.15, 0, cz - 0.9, cx + 2.15, 0.3, cz + 0.9); }
   }
 
+  // ---------- caisses d'armes (2 armes chacune), posées dans des coins stratégiques
+  const lootCrates = [];
+  const CW = 1.04, CD = 0.64, CH = 0.56;
+  function lootCrateIn(room) {
+    const m = WALL_T / 2 + 0.06;
+    const cands = [];
+    // coins : chaque coin, caisse le long de l'un ou l'autre mur
+    for (const cx of [0, 1]) for (const cz of [0, 1]) for (const alongX of [true, false]) {
+      const w = alongX ? CW : CD, d = alongX ? CD : CW;
+      const x0 = cx ? room.x1 - m - w - 0.05 : room.x0 + m + 0.05, z0 = cz ? room.z1 - m - d - 0.05 : room.z0 + m + 0.05;
+      // dos contre le mur, ouverture vers l'intérieur de la pièce
+      const rot = alongX ? (cz ? 0 : Math.PI) : (cx ? Math.PI / 2 : -Math.PI / 2);
+      cands.push({ rect: { x0, x1: x0 + w, z0, z1: z0 + d }, rot });
+    }
+    for (let k = cands.length - 1; k > 0; k--) { const j = Math.floor(r() * (k + 1)); [cands[k], cands[j]] = [cands[j], cands[k]]; }
+    for (const c of cands) {
+      const rc = c.rect;
+      const front = { x0: rc.x0 - 0.5, x1: rc.x1 + 0.5, z0: rc.z0 - 0.5, z1: rc.z1 + 0.5 };
+      if (doorZones.some(q => overlaps(q, front))) continue;
+      if (room.rects.some(q => overlaps(q, front))) continue;
+      room.rects.push(rc);
+      // espace libre réservé devant l'ouverture (les armes y sortent)
+      const fx = -Math.sin(c.rot), fz = -Math.cos(c.rot), L = 1.1;
+      room.rects.push({ x0: Math.min(rc.x0, rc.x0 + fx * L), x1: Math.max(rc.x1, rc.x1 + fx * L), z0: Math.min(rc.z0, rc.z0 + fz * L), z1: Math.max(rc.z1, rc.z1 + fz * L) });
+      return c;
+    }
+    return null;
+  }
+  function addLootCrate(c) {
+    const rc = c.rect, cx = (rc.x0 + rc.x1) / 2, cz = (rc.z0 + rc.z1) / 2;
+    solid(rc.x0, 0, rc.z0, rc.x1, CH, rc.z1);
+    const fx = -Math.sin(c.rot), fz = -Math.cos(c.rot);
+    lootCrates.push({ x: cx, z: cz, rot: c.rot, fx: Math.round(fx), fz: Math.round(fz) });
+  }
+  {
+    // les pièces sont parcourues en ordre aléatoire ; ~1 caisse par pièce (plus dans les grandes maisons)
+    const order = rooms.slice();
+    for (let k = order.length - 1; k > 0; k--) { const j = Math.floor(r() * (k + 1)); [order[k], order[j]] = [order[j], order[k]]; }
+    for (const room of order) { const c = lootCrateIn(room); if (c) addLootCrate(c); }
+    const extra = Math.max(1, Math.round(rooms.length / 4));
+    for (let k = 0; k < extra; k++) { const c = lootCrateIn(order[k % order.length]); if (c) addLootCrate(c); }
+  }
+
   for (const room of rooms) {
     switch (room.type) {
       case 'salon': F.sofa(room); F.tv(room); F.coffee(room); F.shelf(room); F.lamp(room); F.plant(room); break;
@@ -599,6 +642,15 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
     }
     return null;
   };
+  // caisses d'armes dans le jardin, à couvert
+  {
+    const nYard = 2 + (rooms.length > 8 ? 1 : 0);
+    for (let k = 0; k < nYard; k++) {
+      const rot = [0, Math.PI / 2, Math.PI, -Math.PI / 2][r.int(0, 3)];
+      const alongX = Math.abs(Math.sin(rot)) < 0.5;
+      yardPlace(alongX ? CW : CD, alongX ? CD : CW, (rc) => addLootCrate({ rect: rc, rot }));
+    }
+  }
   // massifs fleuris le long de la façade
   for (const s of [-1, 1]) {
     const x0 = s < 0 ? X0 + 0.5 : gateX + 1.8, x1 = s < 0 ? gateX - 1.8 : X0 + W - 0.5;
@@ -732,31 +784,51 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
   const takenPts = [];
   const farFrom = (p, list, dd) => list.every(qq => (qq.x - p.x) ** 2 + (qq.z - p.z) ** 2 > dd * dd);
   const roomPoints = (room) => freePoints.filter(p => p.x > room.x0 + 0.6 && p.x < room.x1 - 0.6 && p.z > room.z0 + 0.6 && p.z < room.z1 - 0.6);
+  for (const c of lootCrates) {
+    const w1 = randomWeaponKey(r); let w2 = randomWeaponKey(r); for (let t = 0; t < 6 && w2 === w1; t++) w2 = randomWeaponKey(r);
+    items.push({ id: itemId++, kind: 'crate', weapons: [w1, w2], x: c.x, z: c.z, rot: c.rot, fx: c.fx, fz: c.fz });
+    takenPts.push({ x: c.x + c.fx * 0.9, z: c.z + c.fz * 0.9 });
+  }
   for (const room of rooms) {
     const pts = roomPoints(room);
-    const n = r.int(cfg.items[0], cfg.items[1]);
+    const n = Math.max(1, Math.round(r.int(cfg.items[0], cfg.items[1]) * 0.5));
     for (let k = 0; k < n && pts.length; k++) {
       const p = pts.splice(Math.floor(r() * pts.length), 1)[0];
       if (!farFrom(p, takenPts, 1.4)) continue;
       takenPts.push(p);
-      const roll = r();
-      if (roll < 0.62) items.push({ id: itemId++, kind: 'weapon', weapon: randomWeaponKey(r), x: p.x, z: p.z });
-      else if (roll < 0.82) items.push({ id: itemId++, kind: 'med', x: p.x, z: p.z });
-      else items.push({ id: itemId++, kind: 'ammo', x: p.x, z: p.z });
+      items.push({ id: itemId++, kind: r() < 0.5 ? 'med' : 'ammo', x: p.x, z: p.z });
     }
   }
   const outside = freePoints.filter(p => !inHouse(p) && (p.x < X0 - 1.5 || p.x > X0 + W + 1.5 || p.z < Z0 - 1.5 || p.z > Z0 + Dp + 1.5));
-  for (let k = 0; k < Math.round(rooms.length / 2) && outside.length; k++) {
+  for (let k = 0; k < Math.round(rooms.length / 3) && outside.length; k++) {
     const p = outside.splice(Math.floor(r() * outside.length), 1)[0];
-    items.push({ id: itemId++, kind: r() < 0.7 ? 'weapon' : 'med', weapon: randomWeaponKey(r), x: p.x, z: p.z });
+    items.push({ id: itemId++, kind: r() < 0.6 ? 'med' : 'ammo', x: p.x, z: p.z });
   }
+  // points d'apparition dispersés : un par pièce (le plus loin possible des autres), puis le jardin
   const spawns = [];
-  const cand = freePoints.slice();
-  for (let t = 0; t < 400 && spawns.length < 12; t++) {
-    const p = cand[Math.floor(r() * cand.length)];
-    if (farFrom(p, spawns, 6) && farFrom(p, takenPts, 1)) spawns.push(p);
+  const nearCrate = (p) => lootCrates.some(c => (c.x - p.x) ** 2 + (c.z - p.z) ** 2 < 2.2 * 2.2);
+  const roomCand = [];
+  for (const room of rooms) {
+    const cx = (room.x0 + room.x1) / 2, cz = (room.z0 + room.z1) / 2;
+    const pts = roomPoints(room).filter(p => !nearCrate(p) && farFrom(p, takenPts, 0.9));
+    if (!pts.length) continue;
+    pts.sort((a, b) => ((a.x - cx) ** 2 + (a.z - cz) ** 2) - ((b.x - cx) ** 2 + (b.z - cz) ** 2));
+    roomCand.push(pts[Math.floor(r() * Math.min(4, pts.length))]);
   }
-  while (spawns.length < 12) spawns.push(cand[Math.floor(r() * cand.length)]);
+  const yardCand = outside.filter(p => !nearCrate(p));
+  const pickFar = (list) => {
+    let best = -1, bd = -1;
+    for (let i = 0; i < list.length; i++) {
+      let d = Infinity;
+      for (const s2 of spawns) d = Math.min(d, (s2.x - list[i].x) ** 2 + (s2.z - list[i].z) ** 2);
+      if (!spawns.length) d = r();
+      if (d > bd) { bd = d; best = i; }
+    }
+    return best < 0 ? null : list.splice(best, 1)[0];
+  };
+  while (roomCand.length && spawns.length < 12) spawns.push(pickFar(roomCand));
+  while (yardCand.length && spawns.length < 12) { const p = pickFar(yardCand); if (!p) break; spawns.push(p); }
+  while (spawns.length < 12) spawns.push(freePoints[Math.floor(r() * freePoints.length)]);
 
   return {
     key: mapKey, label: cfg.label, group, roofGroup, phys, nav, items, spawns, bounds, rooms, windows, glassMesh,

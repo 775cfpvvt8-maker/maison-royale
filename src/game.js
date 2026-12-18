@@ -229,14 +229,26 @@ export class Game {
   addItem(it) {
     const mesh = pickupModel(it);
     mesh.position.set(it.x, 0.02, it.z);
+    if (it.kind === 'crate') mesh.position.y = 0;
     this.scene.add(mesh);
-    this.items.set(it.id, { ...it, mesh });
+    const rec = { ...it, mesh };
+    // point d'accès devant la caisse (pour les bots)
+    if (it.kind === 'crate') { rec.ax = it.x + (it.fx || 0) * 0.85; rec.az = it.z + (it.fz || 0) * 0.85; }
+    this.items.set(it.id, rec);
   }
   removeItem(id) {
     const it = this.items.get(id);
     if (!it) return;
-    this.scene.remove(it.mesh);
     this.items.delete(id);
+    if (it.kind === 'crate') {
+      // la caisse reste en place (elle sert de couvert) : on l'ouvre
+      for (const gm of it.mesh.userData.glow || []) gm.visible = false;
+      (this.openCrates ||= []).push({ mesh: it.mesh, t: 0 });
+      const me = this.me, d = me ? Math.hypot(me.x - it.x, me.z - it.z) : 99;
+      sfx.crate(Math.max(0, 1 - d / 25));
+      return;
+    }
+    this.scene.remove(it.mesh);
   }
   spawnItem(data) { // hôte uniquement
     const it = { id: this.nextItemId++, ...data };
@@ -267,6 +279,14 @@ export class Game {
     const data = { kind: it.kind, weapon: it.weapon, mag: it.mag, reserve: it.reserve };
     this.removeItem(itemId);
     this.broadcast({ t: 'take', id: itemId, by: entId, d: data });
+    if (it.kind === 'crate') {
+      // les deux armes sortent de la caisse, posées devant elle
+      const fx = it.fx || 0, fz = it.fz || 0, sx = -fz, sz = fx;
+      (it.weapons || []).forEach((k, i) => {
+        const s = i ? 0.38 : -0.38;
+        this.spawnItem({ kind: 'weapon', weapon: k, x: it.x + fx * 0.78 + sx * s, z: it.z + fz * 0.78 + sz * s });
+      });
+    }
     this.applyTake(entId, data);
   }
   // appliqué par le "propriétaire" de l'entité (joueur local ou bot sur l'hôte)
@@ -295,6 +315,9 @@ export class Game {
       if (e === this.me) { sfx.pickup(); this.hud.toast('Munitions +'); }
     } else if (d.kind === 'med') {
       if (e === this.me) { sfx.heal(); this.hud.toast('+50 PV'); }
+    } else if (d.kind === 'crate') {
+      if (e === this.me) this.hud.toast('Caisse ouverte : 2 armes !');
+      return;
     }
     this.syncWeaponVisual(e);
   }
@@ -783,6 +806,15 @@ export class Game {
     for (const it of this.items.values()) {
       const s = it.mesh.userData.spin;
       if (s) { s.rotation.y = time * 1.5; s.position.y = Math.sin(time * 2 + it.id) * 0.05; }
+      const gl = it.mesh.userData.glow;
+      if (gl) { gl[0].material.opacity = 0.35 + Math.sin(time * 3 + it.id) * 0.15; gl[1].material.opacity = 0.07 + Math.sin(time * 3 + it.id) * 0.03; }
+    }
+    if (this.openCrates) for (let i = this.openCrates.length - 1; i >= 0; i--) {
+      const c = this.openCrates[i];
+      c.t = Math.min(1, c.t + dt * 2.2);
+      const k = 1 - (1 - c.t) ** 3;
+      c.mesh.userData.lid.rotation.x = 1.95 * k - Math.sin(c.t * Math.PI) * 0.12;
+      if (c.t >= 1) this.openCrates.splice(i, 1);
     }
 
     // --- zone
@@ -857,8 +889,8 @@ export class Game {
     this.nearItem = near;
     if (near && canAct) {
       const slotEmpty = inv.slots.some(s => !s);
-      const auto = (near.kind === 'weapon' && slotEmpty && !inv.slots.some(s => s && s.key === near.weapon)) || near.kind === 'ammo' && inv.slots.some(Boolean) || (near.kind === 'med' && me.hp < 100);
-      if (auto && (near.x - me.x) ** 2 + (near.z - me.z) ** 2 < 1.1) this.requestPickup(me, near);
+      const auto = (near.kind === 'crate' && (slotEmpty || inv.slots.every(sl => !sl || sl.key === 'pistol'))) || (near.kind === 'weapon' && slotEmpty && !inv.slots.some(s => s && s.key === near.weapon)) || near.kind === 'ammo' && inv.slots.some(Boolean) || (near.kind === 'med' && me.hp < 100);
+      if (auto && (near.x - me.x) ** 2 + (near.z - me.z) ** 2 < (near.kind === 'crate' ? 1.25 * 1.25 : 1.1)) this.requestPickup(me, near);
       else if (inp.consume('pick')) this.requestPickup(me, near);
     } else inp.consume('pick');
 
@@ -1068,14 +1100,15 @@ export class Game {
       // chercher un objet utile
       let best = null, bd = needWeapon ? 40 : 14;
       for (const it of this.items.values()) {
-        const useful = (it.kind === 'weapon' && (needWeapon || (inv.slots.some(s => !s) && !inv.slots.some(s => s && s.key === it.weapon)) || (it.weapon === 'rifle' || it.weapon === 'shotgun') && inv.slots.every(s => s && s.key === 'pistol'))) || (it.kind === 'med' && e.hp < 70) || (it.kind === 'ammo' && armed && slot.reserve < WEAPONS[slot.key].mag);
+        const useful = (it.kind === 'crate' && (needWeapon || inv.slots.some(s => !s) || inv.slots.every(s => !s || s.key === 'pistol'))) || (it.kind === 'weapon' && (needWeapon || (inv.slots.some(s => !s) && !inv.slots.some(s => s && s.key === it.weapon)) || (it.weapon === 'rifle' || it.weapon === 'shotgun') && inv.slots.every(s => s && s.key === 'pistol'))) || (it.kind === 'med' && e.hp < 70) || (it.kind === 'ammo' && armed && slot.reserve < WEAPONS[slot.key].mag);
         if (!useful) continue;
-        const d = Math.hypot(it.x - e.x, it.z - e.z);
+        const d = Math.hypot((it.ax ?? it.x) - e.x, (it.az ?? it.z) - e.z);
         if (d < bd && Math.hypot(it.x - z.cx, it.z - z.cz) < z.r) { bd = d; best = it; }
       }
       if (best) {
-        goal = { x: best.x, z: best.z, item: best.id };
-        if (bd < 1.0) this.hostPickup(e.id, best.id);
+        goal = { x: best.ax ?? best.x, z: best.az ?? best.z, item: best.id };
+        const dc = Math.hypot(best.x - e.x, best.z - e.z);
+        if (bd < 1.0 || (best.kind === 'crate' && dc < 1.6)) this.hostPickup(e.id, best.id);
       }
     }
     if (!goal) {
@@ -1106,9 +1139,10 @@ export class Game {
         const dx = wp.x - e.x, dz = wp.z - e.z, d = Math.hypot(dx, dz);
         if (d < 0.45) B.path.shift();
         else { mvx = dx / d; mvz = dz / d; }
-      } else if (!B.path) {
+      } else {
+        // pas de chemin, ou fin du chemin avant l'objectif : aller tout droit
         const dx = goal.x - e.x, dz = goal.z - e.z, d = Math.hypot(dx, dz) || 1;
-        mvx = dx / d; mvz = dz / d;
+        if (!B.path || (goal.item && d > 0.3)) { mvx = dx / d; mvz = dz / d; }
       }
     }
     // face au déplacement ou à la cible

@@ -99,4 +99,5 @@ export const sfx = {
   heal: () => { playBeep(520, 0.1, 0.2, 'sine'); setTimeout(() => playBeep(780, 0.15, 0.2, 'sine'), 100); },
   step: (v) => playShot('punch', 0.08 * v),
   glass: (v = 1) => playGlass(v),
+  crate: (v = 1) => { if (v < 0.03) return; playShot('punch', 0.5 * v); setTimeout(() => playBeep(240, 0.09, 0.18 * v, 'square'), 40); setTimeout(() => playBeep(360, 0.07, 0.12 * v, 'triangle'), 140); },
 };

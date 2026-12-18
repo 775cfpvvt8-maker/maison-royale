@@ -95,10 +95,11 @@ export class Hud {
     const it = game.nearItem;
     const hint = $('pickupHint'), tp = $('tPick');
     if (it && me.alive) {
-      const label = it.kind === 'weapon' ? WEAPONS[it.weapon].name : it.kind === 'med' ? 'Trousse de soin' : 'Munitions';
+      const crate = it.kind === 'crate';
+      const label = crate ? "Caisse d'armes" : it.kind === 'weapon' ? WEAPONS[it.weapon].name : it.kind === 'med' ? 'Trousse de soin' : 'Munitions';
       hint.style.display = game.input.touch ? 'none' : 'block';
-      hint.textContent = `[E] Ramasser : ${label}`;
-      tp.textContent = 'RAMASSER ' + label.toUpperCase();
+      hint.textContent = crate ? `[E] Ouvrir : ${label}` : `[E] Ramasser : ${label}`;
+      tp.textContent = (crate ? 'OUVRIR ' : 'RAMASSER ') + label.toUpperCase();
       tp.classList.add('show');
     } else { hint.style.display = 'none'; tp.classList.remove('show'); }
 
@@ -125,6 +126,13 @@ export class Hud {
       ctx.strokeStyle = 'rgba(255,255,255,.7)'; ctx.setLineDash([3, 3]); ctx.stroke(); ctx.setLineDash([]);
     }
     ctx.restore();
+    // caisses d'armes non ouvertes
+    ctx.fillStyle = '#ffc23a'; ctx.strokeStyle = '#3a2a00'; ctx.lineWidth = 1;
+    for (const it of game.items.values()) {
+      if (it.kind !== 'crate') continue;
+      const [cx, cz] = this.w2m(it.x, it.z);
+      ctx.fillRect(cx - 2.5, cz - 2.5, 5, 5); ctx.strokeRect(cx - 2.5, cz - 2.5, 5, 5);
+    }
     // moi
     const me = game.me;
     const [mx, mz] = this.w2m(me.x, me.z);

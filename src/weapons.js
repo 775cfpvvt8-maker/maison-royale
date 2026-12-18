@@ -132,11 +132,60 @@ function pickupGeos() {
   ammo.box(0.2, 0.08, 0.005, 0xd4af37, [0, 0.26, -0.123]);
   for (let i = 0; i < 4; i++) ammo.cyl(0.012, 0.012, 0.06, 0xd4af37, [-0.09 + i * 0.06, 0.42, 0.06], [0, 0, 0], 6);
   pickGeo = { med: med.build(), ammo: ammo.build() };
+  pickGeo.med.userData.shared = pickGeo.ammo.userData.shared = true;
   return pickGeo;
 }
 
 // Objets au sol (armes, soins, munitions) avec halo coloré
+// ---------------------------------------------------------------- caisse d'armes (2 armes dedans)
+let crateGeo = null;
+function crateGeos() {
+  if (crateGeo) return crateGeo;
+  const OL = 0x4d5b2c, OLD = 0x3a4521, MET = 0x2b2f2a, Y = 0xf2b51d;
+  const b = new ColorBuilder();
+  b.add(roundedBox(1.0, 0.44, 0.6, 0.03), OL, [0, 0.27, 0]);
+  for (const x of [-0.3, 0.3]) b.box(0.08, 0.06, 0.64, MET, [x, 0.03, 0]);            // patins
+  for (const x of [-0.49, 0.49]) for (const z of [-0.29, 0.29]) b.box(0.04, 0.46, 0.04, MET, [x, 0.27, z]); // coins métal
+  b.box(1.02, 0.05, 0.62, MET, [0, 0.07, 0]);
+  b.box(0.72, 0.07, 0.005, Y, [0, 0.27, -0.302]);                                       // bande jaune
+  for (let i = 0; i < 6; i++) b.box(0.05, 0.075, 0.006, 0x1d1d1d, [-0.3 + i * 0.12, 0.27, -0.304], [0, 0, 0.6]);
+  b.box(0.2, 0.08, 0.004, 0xe9e4d4, [0.3, 0.38, -0.302]);                               // étiquette
+  for (const x of [-0.3, 0.3]) b.box(0.07, 0.07, 0.03, 0x8a8f94, [x, 0.46, -0.31]);     // loquets
+  for (const x of [-0.51, 0.51]) b.box(0.03, 0.05, 0.2, MET, [x, 0.33, 0]);             // poignées
+  b.box(0.94, 0.02, 0.54, 0x1e2416, [0, 0.485, 0]);                                     // intérieur sombre
+  const l = new ColorBuilder();                                                          // couvercle (charnière à l'arrière)
+  l.add(roundedBox(1.02, 0.08, 0.62, 0.02), OLD, [0, 0.04, -0.31]);
+  l.box(0.3, 0.012, 0.3, 0xe9e4d4, [0, 0.085, -0.31]);
+  l.box(0.04, 0.02, 0.6, MET, [-0.35, 0.085, -0.31]); l.box(0.04, 0.02, 0.6, MET, [0.35, 0.085, -0.31]);
+  crateGeo = { body: b.build(), lid: l.build() };
+  crateGeo.body.userData.shared = crateGeo.lid.userData.shared = true;
+  return crateGeo;
+}
+// caisse : face avant vers -z local ; userData.lid = couvercle à ouvrir
+export function crateModel(open = false) {
+  const g = new THREE.Group();
+  const geo = crateGeos();
+  const body = new THREE.Mesh(geo.body, wMatGet()); body.castShadow = true; body.receiveShadow = true;
+  const lid = new THREE.Mesh(geo.lid, wMatGet()); lid.castShadow = true;
+  const hinge = new THREE.Group(); hinge.position.set(0, 0.49, 0.31); hinge.add(lid);
+  if (open) hinge.rotation.x = 1.95;
+  g.add(body, hinge);
+  g.userData.lid = hinge;
+  return g;
+}
+
 export function pickupModel(item) {
+  if (item.kind === 'crate') {
+    const g = crateModel(false);
+    g.rotation.y = item.rot || 0;
+    const color = 0xffc23a;
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.72, 0.86, 40), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false }));
+    ring.rotation.x = -Math.PI / 2; ring.position.y = 0.04; g.add(ring);
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.45, 2.2, 14, 1, true), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.1, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending }));
+    beam.position.y = 1.1; g.add(beam);
+    g.userData.glow = [ring, beam];
+    return g;
+  }
   const g = new THREE.Group();
   let color;
   if (item.kind === 'weapon') {
