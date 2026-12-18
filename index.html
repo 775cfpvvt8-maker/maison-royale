@@ -26,6 +26,10 @@
   <meta name="twitter:description" content="Maison Royale : jeu de battle royale 3D gratuit en ligne, dans une maison. Joue seul contre des bots ou jusqu'à 10 amis, sur téléphone ou ordinateur, sans téléchargement." />
   <meta name="twitter:image" content="https://775cfpvvt8-maker.github.io/maison-royale/og.jpg" />
   <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -44,8 +48,8 @@
     "offers": { "@type": "Offer", "price": "0", "priceCurrency": "EUR" }
   }
   </script>
-  <script type="module" crossorigin src="./assets/index-DQzIUIJE.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-BJNwn_Lc.css">
+  <script type="module" crossorigin src="./assets/index-BIxfN5ul.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-YHEQ5jkI.css">
 </head>
 <body>
   <canvas id="game"></canvas>
@@ -64,11 +68,28 @@
         <input id="name" maxlength="14" placeholder="Joueur" autocomplete="off" />
       </label>
 
+      <div id="profileBox" class="profile"></div>
+
+      <div class="field">Mode de jeu
+        <div class="seg" id="modeSeg">
+          <button data-v="br" class="on">Battle royale</button>
+          <button data-v="teams">Équipes</button>
+          <button data-v="dm">Match à mort</button>
+        </div>
+        <div class="seg two-seg hidden" id="teamSeg">
+          <button data-v="2" class="on">Duos (2)</button>
+          <button data-v="3">Trios (3)</button>
+        </div>
+      </div>
+
       <div class="field">Carte
         <div class="seg" id="mapSeg">
           <button data-v="petite">Petite maison</button>
           <button data-v="moyenne" class="on">Maison moyenne</button>
           <button data-v="grande">Grande maison</button>
+          <button data-v="ecole" class="soon hidden">École</button>
+          <button data-v="supermarche" class="soon hidden">Supermarché</button>
+          <button data-v="manoir" class="soon hidden">Manoir</button>
         </div>
       </div>
 
@@ -87,13 +108,24 @@
           <button data-d="-1">−</button><b id="botCount">5</b><button data-d="1">+</button>
         </div>
       </div>
+      <div class="field" id="diffField">Difficulté des bots
+        <div class="seg" id="diffSeg">
+          <button data-v="facile">Facile</button>
+          <button data-v="normal" class="on">Normal</button>
+          <button data-v="difficile">Difficile</button>
+        </div>
+      </div>
 
       <button class="big primary" id="btnSolo">JOUER</button>
       <div class="two">
         <button class="big" id="btnHost">Créer une partie</button>
         <button class="big" id="btnJoin">Rejoindre</button>
       </div>
-      <button class="big" id="btnSettings">⚙️ Réglages (son, sensibilité)</button>
+      <div class="two">
+        <button class="big" id="btnCustom">🎨 Personnaliser</button>
+        <button class="big" id="btnSettings">⚙️ Réglages</button>
+      </div>
+      <button class="big hidden" id="btnInstall">📲 Installer le jeu</button>
       <p class="help" id="controlsHelp"></p>
     </div>
   </div>
@@ -139,6 +171,9 @@
     <canvas id="minimap" width="150" height="150"></canvas>
     <div id="feed"></div>
     <div id="center-msg"></div>
+    <div id="sndRing"></div>
+    <div id="tuto" class="hidden"><small>Tutoriel <span id="tutoN"></span></small><div id="tutoText"></div><button id="tutoSkip" class="small">Passer</button></div>
+    <div id="specBar" class="hidden"><button id="specPrev" class="small">◀</button><span>👁 Tu regardes : <b id="specName">-</b></span><button id="specNext" class="small">▶</button></div>
     <div id="bottom">
       <div id="bars">
         <div id="arWrap"><div id="arBar"></div><span id="arText">0</span></div>
@@ -181,6 +216,19 @@
     </div>
   </div>
 
+  <!-- ====== PERSONNALISATION ====== -->
+  <div id="custom" class="screen hidden">
+    <div class="panel">
+      <h2>Personnaliser</h2>
+      <p class="tag" id="customInfo"></p>
+      <h3 class="sub">Couleur du gilet</h3>
+      <div id="colorGrid" class="swatches"></div>
+      <h3 class="sub">Couvre-chef</h3>
+      <div id="hatGrid" class="hats"></div>
+      <button class="big primary" id="btnCustomBack">Retour</button>
+    </div>
+  </div>
+
   <!-- ====== RÉGLAGES ====== -->
   <div id="settings" class="screen hidden">
     <div class="panel">
@@ -205,6 +253,7 @@
       <label class="field slider">En visée / lunette <b id="sensAimV"></b>
         <input type="range" id="sensAim" min="0.2" max="2" step="0.1" />
       </label>
+      <button class="big" id="btnTuto">🎓 Revoir le tutoriel</button>
       <button class="big primary" id="btnSettingsBack">Retour</button>
     </div>
   </div>
