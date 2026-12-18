@@ -105,7 +105,28 @@ const MELEE_SFX = {
 for (const k in MELEE_SFX) if (WEAPONS[k]) [WEAPONS[k].swing, WEAPONS[k].hitSfx] = MELEE_SFX[k];
 FIST.swing = ['fx/kswing', 0.75]; FIST.hitSfx = ['fx/khit', 1];
 export const FX = { frag: ['fx/frag', 1], impact: ['fx/boom2', 1.05], throw: ['fx/throw', 1], pin: ['fx/pin', 1], bounce: ['fx/bounce', 1], metal: ['fx/metal2', 1] };
-export const GUN_SAMPLES = [...new Set([...Object.values(GUN_SFX), ...Object.values(MELEE_SFX).flat(), FIST.swing, FIST.hitSfx, ...Object.values(FX)].map(v => v[0]))];
+// rechargement : séquence de bruitages réels (CC0, freesound.org) répartis sur la durée du rechargement
+const R = (n, r = 1) => ['reload/' + n, r];
+const RELOAD_SEQ = {
+  mag:    [[0.06, 'magout'], [0.55, 'magin'], [0.86, 'slide']],
+  bolt:   [[0.06, 'magout'], [0.5, 'magin'], [0.78, 'bolt']],
+  tube:   [[0.08, 'shellin'], [0.28, 'shellin'], [0.48, 'shellin'], [0.68, 'shellin'], [0.88, 'pump']],
+  breakb: [[0.03, 'bopen'], [0.38, 'shellin'], [0.6, 'shellin'], [0.85, 'bclose']],
+  cyl:    [[0.03, 'bopen'], [0.18, 'shell'], [0.5, 'shellin'], [0.66, 'shellin'], [0.86, 'bclose']],
+};
+const RL_KIND = { revolver: 'cyl', doublebarrel: 'breakb', sawedoff: 'breakb', shotgun: 'tube', tacshotgun: 'tube', slug: 'tube',
+  sniper: 'bolt', heavysniper: 'bolt', hunting: 'bolt', silentsniper: 'bolt' };
+const RL_PITCH = { pistol: 1.15, smg: 1.06, shotgun: 1, rifle: 1, lmg: 0.88, sniper: 0.95 };
+// armes à culasse / à pompe : bruit de réarmement après chaque tir
+const CYCLE = { sniper: R('bolt', 1.05), heavysniper: R('bolt', 0.9), hunting: R('bolt', 1.25), silentsniper: R('bolt', 1.05), shotgun: R('pump'), tacshotgun: R('pump', 1.08), slug: R('pump', 0.95) };
+for (const k in WEAPONS) {
+  const W = WEAPONS[k]; if (W.melee) continue;
+  const pr = RL_PITCH[W.type] || 1;
+  W.reloadSeq = RELOAD_SEQ[RL_KIND[k] || 'mag'].map(([t, n]) => [t, R(n, n === 'bolt' || n === 'pump' ? 1 : pr)]);
+  if (CYCLE[k]) W.cycle = CYCLE[k];
+}
+const RL_SAMPLES = ['magout', 'magin', 'slide', 'bolt', 'pump', 'shellin', 'shell', 'bopen', 'bclose'].map(n => 'reload/' + n);
+export const GUN_SAMPLES = [...RL_SAMPLES, ...new Set([...Object.values(GUN_SFX), ...Object.values(MELEE_SFX).flat(), FIST.swing, FIST.hitSfx, ...Object.values(FX)].map(v => v[0]))];
 export const WEAPON_KEYS = Object.keys(WEAPONS);
 
 // caractéristiques réelles d'une arme selon sa rareté

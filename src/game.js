@@ -522,6 +522,7 @@ export class Game {
     }
     inv.fireCd = w.rate;
     if (slot) slot.mag--;
+    if (w.cycle && slot.mag > 0) e.cycleT = Math.min(0.32, w.rate * 0.3);
     e.char.recoil = 1;
     const isMe = e === this.me;
     if (isMe && this.vm) this.vm.fire();
@@ -677,7 +678,36 @@ export class Game {
     const w = wstats(slot.key, slot.rar);
     if (slot.mag >= w.mag || slot.reserve <= 0) return;
     inv.reloadT = w.reload;
-    if (e === this.me) sfx.reload();
+    e.cycleT = 0;
+  }
+
+  // avance le rechargement et joue les bruitages (chargeur, culasse, cartouches...) au bon moment
+  tickReload(e, dt) {
+    const inv = e.inv;
+    if (e.cycleT > 0 && (e.cycleT -= dt) <= 0) {
+      const s = inv.slots[inv.cur], W = s && WEAPONS[s.key];
+      if (W?.cycle && inv.reloadT <= 0) this.gearSound(e, W.cycle);
+    }
+    if (inv.reloadT <= 0) return;
+    const s = inv.slots[inv.cur], w = s && wstats(s.key, s.rar);
+    const r0 = inv.reloadT;
+    inv.reloadT -= dt;
+    if (w?.reloadSeq) {
+      const p0 = 1 - r0 / w.reload, p1 = 1 - Math.max(0, inv.reloadT) / w.reload;
+      for (const [t, snd] of w.reloadSeq) if (t > p0 && t <= p1) this.gearSound(e, snd);
+    }
+    if (inv.reloadT <= 0) {
+      inv.reloadT = 0;
+      if (s) { const take = Math.min(w.mag - s.mag, s.reserve); s.mag += take; s.reserve -= take; }
+    }
+  }
+  gearSound(e, snd) {
+    if (this.skipRender) return;
+    if (e === this.me) { if (!playFx(snd, 0.55)) sfx.reload(); return; }
+    const cam = this.camera.position, dx = e.x - cam.x, dz = e.z - cam.z, d = Math.hypot(dx, dz);
+    if (d > 25) return;
+    const yaw = this.me.alive ? this.me.yaw : (this.specYaw ?? this.me.yaw);
+    playFx(snd, 0.45 * (1 - d / 25) ** 1.5, d > 0.5 ? (dx * Math.cos(yaw) - dz * Math.sin(yaw)) / d * 0.75 : 0, d / 40);
   }
 
   volAt(e) {
@@ -1123,14 +1153,7 @@ export class Game {
     if (inp.consume('reload')) this.startReload(me);
 
     // rechargement
-    if (inv.reloadT > 0) {
-      inv.reloadT -= dt;
-      if (inv.reloadT <= 0) {
-        inv.reloadT = 0;
-        const s = inv.slots[inv.cur];
-        if (s) { const need = wstats(s.key, s.rar).mag - s.mag, take = Math.min(need, s.reserve); s.mag += take; s.reserve -= take; }
-      }
-    }
+    this.tickReload(me, dt);
 
     // déplacement
     let mx = inp.move.x, my = inp.move.y;
@@ -1183,7 +1206,7 @@ export class Game {
   swapWeapon(e, idx) {
     if (idx === e.inv.cur) return;
     e.inv.cur = idx;
-    e.inv.reloadT = 0;
+    e.inv.reloadT = 0; e.cycleT = 0;
     e.inv.fireCd = Math.max(e.inv.fireCd, 0.25);
     this.syncWeaponVisual(e);
   }
@@ -1289,10 +1312,7 @@ export class Game {
   updateBot(e, dt) {
     const B = e.brain, inv = e.inv;
     inv.fireCd = Math.max(0, inv.fireCd - dt);
-    if (inv.reloadT > 0) {
-      inv.reloadT -= dt;
-      if (inv.reloadT <= 0) { inv.reloadT = 0; const s = inv.slots[inv.cur]; if (s) { const take = Math.min(wstats(s.key, s.rar).mag - s.mag, s.reserve); s.mag += take; s.reserve -= take; } }
-    }
+    this.tickReload(e, dt);
     const slot = inv.slots[inv.cur];
     const armed = !!slot;
     if (armed && slot.mag === 0 && slot.reserve === 0) {
