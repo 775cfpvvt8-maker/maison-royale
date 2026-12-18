@@ -1,2 +1,4 @@
 node_modules
 dist
+promo/*.mp4
+promo/*.zip
