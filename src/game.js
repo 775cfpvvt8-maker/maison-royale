@@ -289,8 +289,8 @@ export class Game {
         const roll = rollWeapon(), s = i ? 0.38 : -0.38;
         this.spawnItem({ kind: 'weapon', weapon: roll.weapon, rar: roll.rar, x: it.x + fx * 0.78 + sx * s, z: it.z + fz * 0.78 + sz * s });
       }
-      // bonus : des grenades une fois sur deux
-      if (Math.random() < 0.5) this.spawnItem({ kind: 'nade', nade: rollNade(), n: 2, x: it.x + fx * 1.25, z: it.z + fz * 1.25 });
+      // bonus : des grenades dans 60 % des caisses (seule source de grenades)
+      if (Math.random() < 0.6) this.spawnItem({ kind: 'nade', nade: rollNade(), n: 2, x: it.x + fx * 1.25, z: it.z + fz * 1.25 });
     }
     this.applyTake(entId, data);
   }
