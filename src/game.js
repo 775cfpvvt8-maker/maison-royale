@@ -889,7 +889,9 @@ export class Game {
       this.smokes.push({ x: P.x, z: P.z, r: N.radius, t: 0, life: 15 });
       if (!this.skipRender) {
         playFx(FX.metal, 0.4 * this.volAtP(P));
-        playHiss(this.volAtP(P), 3);
+        { const d = Math.hypot(P.x - this.camera.position.x, P.z - this.camera.position.z), yaw = this.me.alive ? this.me.yaw : (this.specYaw ?? this.me.yaw);
+          const pan = d > 1 ? ((P.x - this.camera.position.x) * Math.cos(yaw) - (P.z - this.camera.position.z) * Math.sin(yaw)) / d * 0.6 : 0;
+          if (!playFx(FX.smoke, 0.75 * this.volAtP(P), pan, Math.min(1, d / 70))) playHiss(this.volAtP(P), 3); }
         for (let i = 0; i < 22; i++) {
           const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: T.smokePuff(), color: new THREE.Color(0xd8dde2).multiplyScalar(0.85 + Math.random() * 0.15), transparent: true, opacity: 0, depthWrite: false }));
           const a = Math.random() * Math.PI * 2, rr = Math.sqrt(Math.random()) * N.radius * 0.75;

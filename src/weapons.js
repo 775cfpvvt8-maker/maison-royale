@@ -104,7 +104,7 @@ const MELEE_SFX = {
 };
 for (const k in MELEE_SFX) if (WEAPONS[k]) [WEAPONS[k].swing, WEAPONS[k].hitSfx] = MELEE_SFX[k];
 FIST.swing = ['fx/kswing', 0.75]; FIST.hitSfx = ['fx/khit', 1];
-export const FX = { frag: ['fx/frag', 1], impact: ['fx/boom2', 1.05], throw: ['fx/throw', 1], pin: ['fx/pin', 1], bounce: ['fx/bounce', 1], metal: ['fx/metal2', 1] };
+export const FX = { frag: ['fx/frag', 1], impact: ['fx/boom2', 1.05], throw: ['fx/throw', 1], pin: ['fx/pin', 1], bounce: ['fx/bounce', 1], metal: ['fx/metal2', 1], smoke: ['fx/smoke', 1] };
 // rechargement : séquence de bruitages réels (CC0, freesound.org) répartis sur la durée du rechargement
 const R = (n, r = 1) => ['reload/' + n, r];
 const RELOAD_SEQ = {
