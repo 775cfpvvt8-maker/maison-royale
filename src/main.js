@@ -203,6 +203,7 @@ function sendLobby() {
   renderLobby(msg, true);
 }
 
+let joinVia = null;
 function renderLobby(msg, isHost) {
   const ul = $('lobbyList');
   ul.innerHTML = '';
@@ -213,7 +214,7 @@ function renderLobby(msg, isHost) {
   });
   const mapLabel = MAPS[msg.map]?.label || msg.map;
   const modeLabel = { br: 'Battle royale', teams: `Équipes de ${msg.teamSize || 2}`, dm: 'Match à mort' }[msg.mode || 'br'];
-  $('lobbyInfo').textContent = `${msg.players.length}/${MAX_PLAYERS} joueurs · ${modeLabel} · ${mapLabel} · ${msg.bots ? msg.bots + ' bots (' + (msg.diff || 'normal') + ')' : 'sans bots'}` + (isHost ? ' (change la carte et les bots dans le menu avant de créer)' : ' · En attente de l\'hôte…');
+  $('lobbyInfo').textContent = `${msg.players.length}/${MAX_PLAYERS} joueurs · ${modeLabel} · ${mapLabel} · ${msg.bots ? msg.bots + ' bots (' + (msg.diff || 'normal') + ')' : 'sans bots'}` + (isHost ? ' (change la carte et les bots dans le menu avant de créer)' : ' · En attente de l\'hôte…' + (joinVia === 'relais' ? ' (connexion par relais)' : ''));
   $('btnStart').classList.toggle('hidden', !isHost);
 }
 
@@ -267,6 +268,7 @@ $('btnJoinGo').onclick = async () => {
     await client.connect(code);
     client.send({ t: 'hello', name: myName(), ...loadLook() });
     $('joinStatus').textContent = 'Connecté ! En attente…';
+    joinVia = client.via;
   } catch (e) {
     $('joinStatus').textContent = e.message || 'Connexion impossible.';
     leaveNet();
