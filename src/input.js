@@ -8,7 +8,9 @@ export class Input {
     this.fire = false;
     this.aim = false;
     this.pressed = new Set();        // actions ponctuelles : jump, reload, swap, pick, crouch, slot0, slot1
-    this.sens = 1;
+    this.sens = 1;       // souris
+    this.sensTouch = 1;  // écran tactile
+    this.sensAim = 1;    // multiplicateur en visée / lunette
     this.enabled = false;
     this.touch = false;
     this.autoFire = localStorage.getItem('mr_auto') === '1'; // tir automatique quand le viseur est sur un ennemi
@@ -118,8 +120,8 @@ export class Input {
       for (const t of e.changedTouches) {
         const l = lookTouches.get(t.identifier);
         if (!l) continue;
-        this.look.dx += (t.clientX - l.x) * 0.0055 * this.sens;
-        this.look.dy += (t.clientY - l.y) * 0.0055 * this.sens;
+        this.look.dx += (t.clientX - l.x) * 0.0055 * this.sensTouch;
+        this.look.dy += (t.clientY - l.y) * 0.0055 * this.sensTouch;
         l.x = t.clientX; l.y = t.clientY;
       }
     };

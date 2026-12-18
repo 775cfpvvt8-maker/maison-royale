@@ -1,5 +1,5 @@
 // Interface en jeu (vie, munitions, minicarte, messages)
-import { WEAPONS, RARITIES, NADES, NADE_KEYS } from './weapons.js';
+import { WEAPONS, RARITIES, NADES, NADE_KEYS, HEALS, ARMOR_PTS } from './weapons.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -62,6 +62,11 @@ export class Hud {
     $('hpBar').style.width = hp + '%';
     $('hpBar').classList.toggle('low', hp < 35);
     $('hpText').textContent = me.alive ? hp + ' PV' : 'Éliminé';
+    // gilet pare-balles
+    const ar = me.alive ? Math.max(0, Math.round(me.ar || 0)) : 0;
+    $('arWrap').classList.toggle('on', ar > 0);
+    $('arBar').style.width = ar + '%';
+    $('arText').textContent = ar + ' armure';
 
     // armes
     const inv = me.inv;
@@ -110,7 +115,7 @@ export class Hud {
     const hint = $('pickupHint'), tp = $('tPick');
     if (it && me.alive) {
       const crate = it.kind === 'crate';
-      const label = crate ? "Caisse d'armes" : it.kind === 'weapon' ? `${WEAPONS[it.weapon].name} (${RARITIES[it.rar || 0].name})` : it.kind === 'med' ? 'Trousse de soin' : 'Munitions';
+      const label = crate ? "Caisse d'armes" : it.kind === 'weapon' ? `${WEAPONS[it.weapon].name} (${RARITIES[it.rar || 0].name})` : HEALS[it.kind] ? HEALS[it.kind].name : it.kind === 'armor' ? `Gilet pare-balles (${RARITIES[it.rar || 0].name}, ${it.ap ?? ARMOR_PTS[it.rar || 0]})` : 'Munitions';
       hint.style.display = game.input.touch ? 'none' : 'block';
       hint.textContent = crate ? `[E] Ouvrir : ${label}` : `[E] Ramasser : ${label}`;
       tp.textContent = (crate ? 'OUVRIR ' : 'RAMASSER ') + label.toUpperCase();
@@ -191,13 +196,14 @@ export class Hud {
     requestAnimationFrame(() => { el.style.transition = 'opacity .5s'; el.style.opacity = '0'; });
   }
 
-  showDeath(place, killer, kills, mode) {
-    this.onEndScreen?.({ title: `Éliminé · #${place}`, text: `Éliminé par ${killer}. Éliminations : ${kills}. Tu regardes la suite de la partie.`, canResume: true, mode });
+  showDeath(place, killer, kills, mode, stats) {
+    this.onEndScreen?.({ title: `Éliminé · #${place}`, text: `Éliminé par ${killer}. Tu regardes la suite de la partie.`, stats, canResume: true, mode });
   }
-  showEnd(win, winnerName, kills, mode, place) {
+  showEnd(win, winnerName, kills, mode, place, stats) {
     this.onEndScreen?.({
       title: win ? '🏆 VICTOIRE ROYALE !' : 'Fin de la partie',
-      text: win ? `Tu es le dernier survivant ! Éliminations : ${kills}.` : `Vainqueur : ${winnerName || 'personne'}.${place ? ' Ta place : #' + place + '.' : ''} Éliminations : ${kills}.`,
+      text: win ? 'Tu es le dernier survivant !' : `Vainqueur : ${winnerName || 'personne'}.${place ? ' Ta place : #' + place + '.' : ''}`,
+      stats: stats || [['Éliminations', kills]],
       canResume: false, mode,
     });
   }

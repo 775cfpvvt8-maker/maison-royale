@@ -7,6 +7,10 @@ Battle royale 3D gratuit qui se joue dans le navigateur, sur téléphone comme s
 - **1 à 10 joueurs** en ligne avec un code de partie (connexion directe entre joueurs, sans serveur payant)
 - **Bots** activables d'un bouton pour jouer seul
 - **Zone** qui rétrécit pour forcer le combat
+- **Gilets pare-balles** (25 à 100 d'armure selon la rareté) et **soins** : bandage (+20), trousse (+50), grosse trousse (+100 en 6 s)
+- **Vrais sons** (enregistrements CC0) : tirs, rechargements, pas selon le sol, impacts selon la matière, vitres, caisses
+- **Réglages** : volume général / armes / pas, sensibilité souris / tactile / en visée
+- **Statistiques** en fin de partie : éliminations, dégâts, précision, tirs à la tête, temps de survie, arme préférée
 
 ## Contrôles
 

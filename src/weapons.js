@@ -10,6 +10,14 @@ export const RARITIES = [
   { name: 'Mythique',   color: 0xff2d75, css: '#ff4d8d', dmg: 1.4,  rate: 0.82, spread: 0.5,  reload: 0.72, mag: 1.4,  range: 1.2 },
 ];
 export const RARITY_ODDS = [0.55, 0.28, 0.13, 0.04];
+// gilet pare-balles : points d'armure selon la rareté (absorbe les dégâts avant les PV)
+export const ARMOR_PTS = [25, 50, 75, 100];
+// soins : bandage (petit, immédiat), trousse (+50), grosse trousse (+100 en 6 s)
+export const HEALS = {
+  bandage: { name: 'Bandage', hp: 20, color: 0xf5f0e6 },
+  med:     { name: 'Trousse de soin', hp: 50, color: 0xff4d4d },
+  bigmed:  { name: 'Grosse trousse', hp: 100, over: 6, color: 0xff2e63 },
+};
 
 // ------------------------------------------------------------------ catalogue
 // type : comportement de base ; model : silhouette 3D utilisée ; body : teinte de la carcasse ; len : longueur relative
@@ -387,8 +395,25 @@ function pickupGeos() {
   ammo.box(0.12, 0.03, 0.03, 0x222222, [0, 0.4, 0]);
   ammo.box(0.2, 0.08, 0.005, 0xd4af37, [0, 0.26, -0.123]);
   for (let i = 0; i < 4; i++) ammo.cyl(0.012, 0.012, 0.06, 0xd4af37, [-0.09 + i * 0.06, 0.42, 0.06], [0, 0, 0], 6);
-  pickGeo = { med: med.build(), ammo: ammo.build() };
-  pickGeo.med.userData.shared = pickGeo.ammo.userData.shared = true;
+  const band = new ColorBuilder();                                   // rouleau de bandage
+  band.cyl(0.075, 0.075, 0.12, 0xf5f0e6, [-0.07, 0.11, 0], [0, 0, Math.PI / 2], 14);
+  band.cyl(0.03, 0.03, 0.122, 0xd8d0c0, [-0.07, 0.11, 0], [0, 0, Math.PI / 2], 8);
+  band.box(0.16, 0.012, 0.11, 0xf5f0e6, [0.06, 0.04, 0]);
+  band.box(0.04, 0.013, 0.012, 0xe53935, [0.08, 0.047, 0]); band.box(0.012, 0.013, 0.04, 0xe53935, [0.08, 0.047, 0]);
+  const big = new ColorBuilder();                                    // grosse trousse (sac rouge)
+  big.add(roundedBox(0.56, 0.3, 0.32, 0.07), 0xc62828, [0, 0.27, 0]);
+  big.box(0.16, 0.05, 0.33, 0xffffff, [0, 0.29, 0]); big.box(0.05, 0.16, 0.33, 0xffffff, [0, 0.29, 0]);
+  big.box(0.58, 0.03, 0.04, 0x222222, [0, 0.4, 0]);                  // fermeture éclair
+  for (const x of [-0.12, 0.12]) big.box(0.03, 0.12, 0.03, 0x222222, [x, 0.47, 0]);
+  big.box(0.27, 0.03, 0.03, 0x222222, [0, 0.53, 0]);
+  const vest = new ColorBuilder();                                   // gilet pare-balles
+  vest.add(roundedBox(0.44, 0.5, 0.16, 0.06), 0x3b4231, [0, 0.36, 0]);
+  vest.box(0.3, 0.3, 0.02, 0x2c3224, [0, 0.34, -0.085]);              // plaque avant
+  for (const x of [-0.14, 0.14]) vest.box(0.1, 0.16, 0.12, 0x3b4231, [x, 0.66, 0]);   // épaules
+  vest.box(0.24, 0.12, 0.18, 0x15171a, [0, 0.66, 0]);                 // col
+  for (let i = 0; i < 3; i++) vest.box(0.34, 0.025, 0.02, 0x262a20, [0, 0.2 + i * 0.08, -0.098]);
+  pickGeo = { med: med.build(), ammo: ammo.build(), bandage: band.build(), bigmed: big.build(), armor: vest.build() };
+  for (const k in pickGeo) pickGeo[k].userData.shared = true;
   return pickGeo;
 }
 
@@ -456,11 +481,21 @@ export function pickupModel(item) {
     for (let i = 0; i < Math.min(3, item.n || 1); i++) { const m = nadeMesh(item.nade); m.scale.setScalar(1.8); m.position.set((i - 0.5) * 0.16, 0.2, (i % 2) * 0.08); holder.add(m); }
     g.add(holder);
     color = NADES[item.nade]?.color ?? 0x88aa55;
+  } else if (item.kind === 'armor') {
+    const holder = new THREE.Group();
+    const m = new THREE.Mesh(pickupGeos().armor, wMatGet()); m.castShadow = true; holder.add(m);
+    color = (RARITIES[item.rar || 0] || RARITIES[0]).color;
+    // bande de couleur de la rareté sur la plaque
+    const band = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.05, 0.01), new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.5 }));
+    band.position.set(0, 0.42, -0.1); holder.add(band);
+    holder.scale.setScalar(0.9);
+    g.add(holder);
   } else {
-    const m = new THREE.Mesh(pickupGeos()[item.kind === 'med' ? 'med' : 'ammo'], wMatGet());
+    const m = new THREE.Mesh(pickupGeos()[HEALS[item.kind] ? item.kind : 'ammo'], wMatGet());
     m.castShadow = true;
+    if (item.kind === 'bandage') m.scale.setScalar(1.7);
     g.add(m);
-    color = item.kind === 'med' ? 0xff4d4d : 0xd4af37;
+    color = HEALS[item.kind] ? HEALS[item.kind].color : 0xd4af37;
   }
   const ring = new THREE.Mesh(
     new THREE.RingGeometry(0.42, 0.55, 32),
@@ -473,7 +508,7 @@ export function pickupModel(item) {
     new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.12, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending })
   );
   beam.position.y = 0.8;
-  if (item.kind === 'weapon') {
+  if (item.kind === 'weapon' || item.kind === 'armor') {
     const rr = item.rar || 0;
     beam.scale.y = 1 + rr * 0.6; beam.position.y = 0.8 * beam.scale.y;
     beam.material.opacity = 0.12 + rr * 0.05; ring.material.opacity = 0.55 + rr * 0.1;

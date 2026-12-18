@@ -253,8 +253,8 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
   function doorLeaf(a, b, c, axis, side) {
     const L = b - a - 0.04, th = 0.045;
     const q0 = side < 0 ? c - WALL_T / 2 - L : c + WALL_T / 2, q1 = side < 0 ? c - WALL_T / 2 : c + WALL_T / 2 + L;
-    if (axis === 'x') { B.box(a + 0.01, 0.01, q0, a + 0.01 + th, DOOR_H - 0.03, q1, 'doorWood'); phys.add(a, 0, q0, a + 0.06, DOOR_H, q1); D.sphere(0.03, 0xc8a24a, [a + 0.08, 1.05, side < 0 ? q0 + 0.08 : q1 - 0.08], 1, 8); }
-    else { B.box(q0, 0.01, a + 0.01, q1, DOOR_H - 0.03, a + 0.01 + th, 'doorWood'); phys.add(q0, 0, a, q1, DOOR_H, a + 0.06); D.sphere(0.03, 0xc8a24a, [side < 0 ? q0 + 0.08 : q1 - 0.08, 1.05, a + 0.08], 1, 8); }
+    if (axis === 'x') { B.box(a + 0.01, 0.01, q0, a + 0.01 + th, DOOR_H - 0.03, q1, 'doorWood'); phys.add(a, 0, q0, a + 0.06, DOOR_H, q1).mat = 'w'; D.sphere(0.03, 0xc8a24a, [a + 0.08, 1.05, side < 0 ? q0 + 0.08 : q1 - 0.08], 1, 8); }
+    else { B.box(q0, 0.01, a + 0.01, q1, DOOR_H - 0.03, a + 0.01 + th, 'doorWood'); phys.add(q0, 0, a, q1, DOOR_H, a + 0.06).mat = 'w'; D.sphere(0.03, 0xc8a24a, [side < 0 ? q0 + 0.08 : q1 - 0.08, 1.05, a + 0.08], 1, 8); }
   }
 
   // murs intérieurs
@@ -453,7 +453,7 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
     kitchen(room) {
       const w = Math.min(3.4, Math.max(room.x1 - room.x0, room.z1 - room.z0) - 2);
       placeAgainstWall(room, w, 0.65, (rc, dir, cx, cz) => { put(P.kitchenRun(w, 0.65, r), cx, cz, ROT[dir]); box(rc, 0.94); }, 20, true);
-      placeAgainstWall(room, 0.8, 0.72, (rc, dir, cx, cz) => { put(P.fridge(0.8, 0.72), cx, cz, ROT[dir]); box(rc, 1.9); }, 16, true);
+      placeAgainstWall(room, 0.8, 0.72, (rc, dir, cx, cz) => { put(P.fridge(0.8, 0.72), cx, cz, ROT[dir]); box(rc, 1.9).mat = 'm'; }, 16, true);
     },
     bed(room) {
       const blanket = r.pick([0xc9824a, 0x3b5f8e, 0x8e3b4f, 0x4f7a5a, 0xd9c7a6]);
@@ -509,15 +509,16 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
       }
     },
     barrel(room) {
-      placeAgainstWall(room, 0.62, 0.62, (rc, dir, cx, cz) => { put(P.barrel(r.pick([0x2e6da4, 0xc0392b, 0x4b5a2a])), cx, cz, 0); box(rc, 0.9); });
+      placeAgainstWall(room, 0.62, 0.62, (rc, dir, cx, cz) => { put(P.barrel(r.pick([0x2e6da4, 0xc0392b, 0x4b5a2a])), cx, cz, 0); box(rc, 0.9).mat = 'm'; });
     },
     plant(room) {
       placeAgainstWall(room, 0.45, 0.45, (rc, dir, cx, cz) => { put(P.plant(r, r() < 0.5), cx, cz, r() * 6); solid(cx - 0.2, 0, cz - 0.2, cx + 0.2, 0.5, cz + 0.2); });
     },
   };
   function carPhys(cx, cz, rotated) {
-    if (!rotated) { solid(cx - 0.9, 0.3, cz - 2.15, cx + 0.9, 0.95, cz + 2.15); solid(cx - 0.8, 0.95, cz - 0.9, cx + 0.8, 1.45, cz + 1.3); solid(cx - 0.9, 0, cz - 2.15, cx + 0.9, 0.3, cz + 2.15); }
-    else { solid(cx - 2.15, 0.3, cz - 0.9, cx + 2.15, 0.95, cz + 0.9); solid(cx - 1.3, 0.95, cz - 0.8, cx + 0.9, 1.45, cz + 0.8); solid(cx - 2.15, 0, cz - 0.9, cx + 2.15, 0.3, cz + 0.9); }
+    const m = (b) => { b.mat = 'm'; };   // carrosserie : impacts métalliques
+    if (!rotated) { m(solid(cx - 0.9, 0.3, cz - 2.15, cx + 0.9, 0.95, cz + 2.15)); m(solid(cx - 0.8, 0.95, cz - 0.9, cx + 0.8, 1.45, cz + 1.3)); m(solid(cx - 0.9, 0, cz - 2.15, cx + 0.9, 0.3, cz + 2.15)); }
+    else { m(solid(cx - 2.15, 0.3, cz - 0.9, cx + 2.15, 0.95, cz + 0.9)); m(solid(cx - 1.3, 0.95, cz - 0.8, cx + 0.9, 1.45, cz + 0.8)); m(solid(cx - 2.15, 0, cz - 0.9, cx + 2.15, 0.3, cz + 0.9)); }
   }
 
   // ---------- caisses d'armes (2 armes chacune), posées dans des coins stratégiques
@@ -790,6 +791,13 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
     items.push({ id: itemId++, kind: 'crate', x: c.x, z: c.z, rot: c.rot, fx: c.fx, fz: c.fz });
     takenPts.push({ x: c.x + c.fx * 0.9, z: c.z + c.fz * 0.9 });
   }
+  // objet au sol : soins (bandage / trousse / grosse trousse), munitions, ou parfois un gilet
+  const floorItem = (id, p, healP) => {
+    const x = r();
+    if (x < 0.1) { const q = r(); return { id, kind: 'armor', rar: q < 0.6 ? 0 : q < 0.88 ? 1 : q < 0.97 ? 2 : 3, x: p.x, z: p.z }; }
+    if (x < 0.1 + healP * 0.9) { const q = r(); return { id, kind: q < 0.45 ? 'bandage' : q < 0.85 ? 'med' : 'bigmed', x: p.x, z: p.z }; }
+    return { id, kind: 'ammo', x: p.x, z: p.z };
+  };
   for (const room of rooms) {
     const pts = roomPoints(room);
     const n = Math.max(1, Math.round(r.int(cfg.items[0], cfg.items[1]) * 0.5));
@@ -797,13 +805,13 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
       const p = pts.splice(Math.floor(r() * pts.length), 1)[0];
       if (!farFrom(p, takenPts, 1.4)) continue;
       takenPts.push(p);
-      items.push({ id: itemId++, kind: r() < 0.5 ? 'med' : 'ammo', x: p.x, z: p.z });
+      items.push(floorItem(itemId++, p, 0.5));
     }
   }
   const outside = freePoints.filter(p => !inHouse(p) && (p.x < X0 - 1.5 || p.x > X0 + W + 1.5 || p.z < Z0 - 1.5 || p.z > Z0 + Dp + 1.5));
   for (let k = 0; k < Math.round(rooms.length / 3) && outside.length; k++) {
     const p = outside.splice(Math.floor(r() * outside.length), 1)[0];
-    items.push({ id: itemId++, kind: r() < 0.6 ? 'med' : 'ammo', x: p.x, z: p.z });
+    items.push(floorItem(itemId++, p, 0.6));
   }
   // points d'apparition dispersés : un par pièce (le plus loin possible des autres), puis le jardin
   const spawns = [];

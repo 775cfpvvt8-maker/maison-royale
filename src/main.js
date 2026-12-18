@@ -5,7 +5,7 @@ import { setAnisotropy } from './textures.js';
 import { Hud } from './hud.js';
 import { Input } from './input.js';
 import { HostNet, ClientNet, makeCode, MAX_PLAYERS } from './net.js';
-import { initAudio, setGunSamples } from './audio.js';
+import { initAudio, setGunSamples, setVolumes } from './audio.js';
 import { GUN_SAMPLES } from './weapons.js';
 setGunSamples(GUN_SAMPLES);
 import { PLAYER_COLORS, botName, isTouchDevice, mulberry32 } from './util.js';
@@ -44,11 +44,29 @@ const settings = {
   map: localStorage.getItem('mr_map') || 'moyenne',
   bots: localStorage.getItem('mr_bots') !== '0',
   botCount: +(localStorage.getItem('mr_botCount') || 5),
-  sens: +(localStorage.getItem('mr_sens') || 1),
 };
 $('name').value = settings.name;
-$('sens').value = settings.sens;
-input.sens = settings.sens;
+
+// ------------------------------------------------ réglages : volumes et sensibilités (sauvegardés)
+const OPTS = [
+  // id, clé localStorage, défaut, affichage, application
+  ['volMaster', 'mr_volMaster', 100, v => v + ' %', v => setVolumes({ master: v / 100 })],
+  ['volGuns', 'mr_volGuns', 100, v => v + ' %', v => setVolumes({ guns: v / 100 })],
+  ['volSteps', 'mr_volSteps', 100, v => v + ' %', v => setVolumes({ steps: v / 100 })],
+  ['sens', 'mr_sens', 1, v => '×' + v.toFixed(1), v => { input.sens = v; }],
+  ['sensTouch', 'mr_sensTouch', 1, v => '×' + v.toFixed(1), v => { input.sensTouch = v; }],
+  ['sensAim', 'mr_sensAim', 1, v => '×' + v.toFixed(1), v => { input.sensAim = v; }],
+];
+for (const [id, key, def, fmt, apply] of OPTS) {
+  const st = localStorage.getItem(key), v0 = st === null || isNaN(+st) ? def : +st;
+  $(id).value = v0; $(id + 'V').textContent = fmt(v0); apply(v0);
+  $(id).oninput = (e) => { const v = +e.target.value; $(id + 'V').textContent = fmt(v); apply(v); localStorage.setItem(key, v); };
+}
+let settingsFrom = 'menu';
+const openSettings = (from) => { settingsFrom = from; show('settings'); };
+$('btnSettings').onclick = () => openSettings('menu');
+$('btnSettings2').onclick = () => openSettings('pause');
+$('btnSettingsBack').onclick = () => show(settingsFrom);
 
 function renderMenu() {
   document.querySelectorAll('#mapSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === settings.map));
@@ -67,7 +85,6 @@ document.querySelectorAll('#botStep button').forEach(b => b.onclick = () => {
   renderMenu();
 });
 $('name').oninput = (e) => { settings.name = e.target.value.trim(); localStorage.setItem('mr_name', settings.name); };
-$('sens').oninput = (e) => { settings.sens = +e.target.value; input.sens = settings.sens; localStorage.setItem('mr_sens', settings.sens); };
 $('controlsHelp').innerHTML = touch
   ? 'Joystick à gauche pour bouger · glisse à droite pour viser · boutons TIR, RECHARGER, SAUT, VISER, ARME · TIR AUTO : tire tout seul quand le viseur est sur un ennemi · 💣 : lancer une grenade · ⇄ : changer de grenade'
   : 'ZQSD / WASD : bouger · Souris : viser · Clic : tirer · Clic droit : viser<br>T : tir automatique · G : grenade · B : changer de grenade · R : recharger · Espace : sauter · E : ramasser · C : s\'accroupir · 1/2 ou molette : arme · Maj : courir · Échap : pause';
@@ -75,7 +92,7 @@ $('controlsHelp').innerHTML = touch
 function myName() { return (settings.name || 'Joueur').slice(0, 14); }
 
 function show(screen) {
-  for (const id of ['menu', 'join', 'lobby', 'pause']) $(id).classList.toggle('hidden', id !== screen);
+  for (const id of ['menu', 'join', 'lobby', 'pause', 'settings']) $(id).classList.toggle('hidden', id !== screen);
 }
 document.querySelectorAll('[data-back]').forEach(b => b.onclick = () => { leaveNet(); show('menu'); });
 
@@ -243,6 +260,12 @@ function openPause(info) {
   show('pause');
   $('pauseTitle').textContent = info?.title || 'Pause';
   $('pauseText').textContent = info?.text || '';
+  // statistiques de la partie (écran de fin / d'élimination)
+  const dl = $('pauseStats'); dl.innerHTML = '';
+  for (const [k, v] of info?.stats || []) {
+    const dt = document.createElement('dt'), dd = document.createElement('dd');
+    dt.textContent = k; dd.textContent = v; dl.append(dt, dd);
+  }
   $('btnResume').classList.toggle('hidden', info ? !info.canResume : false);
   $('btnResume').textContent = info?.canResume ? 'Regarder la partie' : 'Reprendre';
   const mode = game.mode;

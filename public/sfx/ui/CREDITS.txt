@@ -1,0 +1,12 @@
+Sons d'interface et d'objets — tous sous licence CC0 1.0 (domaine public).
+- head, weapon, dry, fall : headshot / weapon_switch / dry_fire / body_fall, enregistrements
+  freesound CC0 traités par "Claude-Of-Duty-Zombie" (ValentinDelob), voir docs/ASSETS.md.
+- hit : "Hit.wav" par Abacagi — freesound.org/s/478057
+- glass1 : "Breaking_Mirror" par LazyLids — freesound.org/s/369070
+- glass2 : par egomassive — freesound.org/s/536763
+- crate : "Wooden Chest Open.wav" par The_Frisbee_of_Peace — freesound.org/s/573654
+- latch : "Wooden Chest Lid Latches Open.wav" par The_Frisbee_of_Peace — freesound.org/s/573653
+- bandage : "Velcro Pull Short" par Rudmer_Rotteveel — freesound.org/s/536228
+- zip : "Zipper Fast Pull 01" par Rudmer_Rotteveel — freesound.org/s/536235
+- armor : "Velcro_fast" par tmkappelt — freesound.org/s/85709
+Découpés, normalisés et convertis en MP3.

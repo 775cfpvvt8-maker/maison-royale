@@ -2,9 +2,9 @@
 import * as THREE from 'three';
 import { generateMap } from './map.js';
 import { Character, nameTag } from './character.js';
-import { WEAPONS, FIST, FX, RARITIES, NADES, NADE_KEYS, pickupModel, wstats, wscore, rollWeapon, rollNade, nadeMesh } from './weapons.js';
+import { WEAPONS, FIST, FX, RARITIES, NADES, NADE_KEYS, ARMOR_PTS, HEALS, pickupModel, wstats, wscore, rollWeapon, rollRarity, rollNade, nadeMesh } from './weapons.js';
 import { rayVsCharacter, PLAYER_HEIGHT } from './physics.js';
-import { playShot, playGun, playFx, playBoom, playHiss, playSwing, playStep, sfx } from './audio.js';
+import { playShot, playGun, playFx, playBoom, playHiss, playSwing, playStep, playImpact, sfx } from './audio.js';
 import { clamp, angleLerp, angleDiff, mulberry32 } from './util.js';
 import * as T from './textures.js';
 import { ViewModel } from './viewmodel.js';
@@ -151,6 +151,9 @@ export class Game {
     this.snapT = 0; this.sendT = 0;
     this.kills = 0;
     this.lastHp = 100;
+    // statistiques de fin de partie (joueur local)
+    this.stats = { dmg: 0, shots: 0, hits: 0, heads: 0, wDmg: {}, t0: 0, tEnd: 0 };
+    this.shotN = 0; this.lastHitShot = -1;
     this.camDist = 2.6;
     this.shake = 0;
     this.hud.reset(this);
@@ -246,8 +249,8 @@ export class Game {
       // la caisse reste en place (elle sert de couvert) : on l'ouvre
       for (const gm of it.mesh.userData.glow || []) gm.visible = false;
       (this.openCrates ||= []).push({ mesh: it.mesh, t: 0 });
-      const me = this.me, d = me ? Math.hypot(me.x - it.x, me.z - it.z) : 99;
-      sfx.crate(Math.max(0, 1 - d / 25));
+      const [pan, d] = this.panAt(it.x, it.z);
+      sfx.crate(Math.max(0, 1 - d / 25), pan);
       return;
     }
     this.scene.remove(it.mesh);
@@ -255,7 +258,7 @@ export class Game {
   spawnItem(data) { // hôte uniquement
     const it = { id: this.nextItemId++, ...data };
     this.addItem(it);
-    this.broadcast({ t: 'item', it: { id: it.id, kind: it.kind, weapon: it.weapon, rar: it.rar, nade: it.nade, n: it.n, mag: it.mag, reserve: it.reserve, x: it.x, z: it.z } });
+    this.broadcast({ t: 'item', it: { id: it.id, kind: it.kind, weapon: it.weapon, rar: it.rar, nade: it.nade, n: it.n, mag: it.mag, reserve: it.reserve, ap: it.ap, x: it.x, z: it.z } });
   }
 
   nearestItem(e, maxD = 1.7) {
@@ -277,8 +280,10 @@ export class Game {
     const e = this.ents.get(entId), it = this.items.get(itemId);
     if (!e || !it || !e.alive) return;
     if ((it.x - e.x) ** 2 + (it.z - e.z) ** 2 > 3.5 * 3.5) return;
-    if (it.kind === 'med') e.hp = Math.min(100, e.hp + 50);
-    const data = { kind: it.kind, weapon: it.weapon, rar: it.rar, nade: it.nade, n: it.n, mag: it.mag, reserve: it.reserve };
+    const H = HEALS[it.kind];
+    if (H) { if (H.over) { e.healT = H.over; e.healRate = H.hp / H.over; } else e.hp = Math.min(100, e.hp + H.hp); }
+    if (it.kind === 'armor') e.ar = Math.max(e.ar || 0, it.ap ?? ARMOR_PTS[it.rar || 0]);
+    const data = { kind: it.kind, weapon: it.weapon, rar: it.rar, nade: it.nade, n: it.n, mag: it.mag, reserve: it.reserve, ap: it.ap };
     this.removeItem(itemId);
     this.broadcast({ t: 'take', id: itemId, by: entId, d: data });
     if (it.kind === 'crate') {
@@ -291,6 +296,8 @@ export class Game {
       }
       // bonus : des grenades dans 60 % des caisses (seule source de grenades)
       if (Math.random() < 0.6) this.spawnItem({ kind: 'nade', nade: rollNade(), n: 2, x: it.x + fx * 1.25, z: it.z + fz * 1.25 });
+      // et un gilet pare-balles dans 35 % des caisses (rareté au hasard)
+      if (Math.random() < 0.35) this.spawnItem({ kind: 'armor', rar: rollRarity(), x: it.x + fx * 1.2 + sx * 0.7, z: it.z + fz * 1.2 + sz * 0.7 });
     }
     this.applyTake(entId, data);
   }
@@ -316,12 +323,24 @@ export class Game {
       inv.cur = idx;
       inv.reloadT = 0;
       inv.fireCd = 0.25;
-      if (e === this.me) { const R = RARITIES[rar]; if (rar >= 2) sfx.rare(rar); else sfx.pickup(); this.hud.toast(`${w.name} <b style="color:${R.css}">${R.name}</b> ramassé`); }
+      if (e === this.me) { const R = RARITIES[rar]; sfx.weapon(); if (rar >= 2) sfx.rare(rar); this.hud.toast(`${w.name} <b style="color:${R.css}">${R.name}</b> ramassé`); }
     } else if (d.kind === 'ammo') {
       for (const s of inv.slots) if (s && !WEAPONS[s.key].melee) s.reserve += wstats(s.key, s.rar).mag * 2;
-      if (e === this.me) { sfx.pickup(); this.hud.toast('Munitions +'); }
-    } else if (d.kind === 'med') {
-      if (e === this.me) { sfx.heal(); this.hud.toast('+50 PV'); }
+      if (e === this.me) { sfx.ammo(); this.hud.toast('Munitions +'); }
+    } else if (HEALS[d.kind]) {
+      if (e === this.me) {
+        const H = HEALS[d.kind];
+        d.kind === 'bandage' ? sfx.bandage() : sfx.medkit();
+        this.hud.toast(H.over ? `${H.name} : +${H.hp} PV en ${H.over} s` : `${H.name} : +${H.hp} PV`);
+      }
+      return;
+    } else if (d.kind === 'armor') {
+      if (e === this.me) {
+        const R = RARITIES[d.rar || 0];
+        sfx.armor();
+        this.hud.toast(`Gilet <b style="color:${R.css}">${R.name}</b> : ${d.ap ?? ARMOR_PTS[d.rar || 0]} d'armure`);
+      }
+      return;
     } else if (d.kind === 'nade') {
       const N = NADES[d.nade];
       if (N) {
@@ -371,6 +390,7 @@ export class Game {
         case 'nade': if (m.by === from) { this.spawnNadeProj(m, false); this.broadcast(m); } break;
         case 'pick': this.hostPickup(from, m.id); break;
         case 'drop': this.spawnItem(m.d); break;
+        case 'rl': if (WEAPONS[m.k]) { this.remoteReload(e, m.k, m.r); this.broadcast({ t: 'rl', id: from, k: m.k, r: m.r }); } break;
       }
     } else {
       switch (m.t) {
@@ -385,6 +405,7 @@ export class Game {
         case 'leave': this.removeEntity(m.id); break;
         case 'end': this.endGame(m.winner); break;
         case 'go': this.state = 'play'; this.countdown = 0; break;
+        case 'rl': if (m.id !== this.myId && WEAPONS[m.k]) this.remoteReload(this.ents.get(m.id), m.k, m.r); break;
       }
     }
   }
@@ -403,6 +424,7 @@ export class Game {
       const e = this.ents.get(id);
       if (!e) continue;
       e.kills = kills;
+      e.ar = s[15] || 0;
       if (id === this.myId) {
         if (hp < e.hp - 0.5) { /* les dégâts sont signalés par 'dmg' */ }
         if (hp > e.hp + 1 && e.alive) { /* soin */ }
@@ -422,7 +444,7 @@ export class Game {
 
   makeSnap() {
     const e = [];
-    for (const x of this.ents.values()) e.push([x.id, +x.x.toFixed(2), +x.y.toFixed(2), +x.z.toFixed(2), +x.yaw.toFixed(3), +x.pitch.toFixed(3), Math.round(x.hp), x.alive, x.crouch, x.weapon, +x.speed.toFixed(1), +x.moveAngle.toFixed(2), x.kills, x.onGround, x.wr || 0]);
+    for (const x of this.ents.values()) e.push([x.id, +x.x.toFixed(2), +x.y.toFixed(2), +x.z.toFixed(2), +x.yaw.toFixed(3), +x.pitch.toFixed(3), Math.round(x.hp), x.alive, x.crouch, x.weapon, +x.speed.toFixed(1), +x.moveAngle.toFixed(2), x.kills, x.onGround, x.wr || 0, Math.round(x.ar || 0)]);
     const z = this.zone;
     return { t: 'snap', e, z: [+z.cx.toFixed(2), +z.cz.toFixed(2), +z.r.toFixed(2), Math.ceil(z.left || 0), z.shrinking ? 1 : 0, z.phase], st: this.state };
   }
@@ -434,6 +456,8 @@ export class Game {
     if (a && !a.alive && attackerId !== targetId && !NADES[weaponKey]) return;
     dmg = clamp(dmg, 0, 200);
     if (a && a.isBot && !t.isBot) dmg *= 0.7; // les bots font un peu moins mal aux humains
+    // le gilet pare-balles encaisse d'abord (la zone le traverse)
+    if (weaponKey !== 'zone' && t.ar > 0) { const ab = Math.min(t.ar, dmg); t.ar -= ab; dmg -= ab; }
     t.hp -= dmg;
     const msg = { t: 'dmg', target: targetId, from: attackerId, dmg, ax: a?.x, az: a?.z };
     if (targetId === this.myId) this.onHurt(msg);
@@ -444,7 +468,10 @@ export class Game {
       if (a && a !== t) a.kills++;
       const place = this.aliveCount() + 1;
       const keys = t.isBot || t === this.me ? t.inv.slots.filter(Boolean).map(s => [s.key, s.rar || 0]) : (t.invKeys || []).map(k => Array.isArray(k) ? k : [k, 0]);
-      const kmsg = { t: 'kill', killer: attackerId, victim: targetId, w: weaponKey, place };
+      const kmsg = { t: 'kill', killer: attackerId, victim: targetId, w: weaponKey, place, wr: a && a.weapon === weaponKey ? a.wr || 0 : 0, hs: head ? 1 : 0 };
+      t.healT = 0;
+      if (t.ar > 0) this.spawnItem({ kind: 'armor', rar: ARMOR_PTS.findIndex(p => p >= t.ar), ap: Math.round(t.ar), x: t.x + 0.6, z: t.z - 0.6 });
+      t.ar = 0;
       this.broadcast(kmsg);
       this.onKill(kmsg);
       // butin
@@ -470,9 +497,15 @@ export class Game {
     const wn = m.w ? (WEAPONS[m.w]?.name || NADES[m.w]?.name || 'poings') : 'la zone';
     if (v) { v.alive = false; v.hp = 0; }
     if (m.killer === m.victim || !k) this.hud.feed(`💀 ${v?.name || '?'} a été éliminé par ${m.w === 'zone' ? 'la zone' : wn}`);
-    else this.hud.feed(`<b style="color:#${new THREE.Color(k.color).getHexString()}">${k.name}</b> 🔫 ${v?.name || '?'} <small>(${wn})</small>`);
+    else {
+      const wc = WEAPONS[m.w] ? RARITIES[m.wr || 0].css : NADES[m.w] ? NADES[m.w].css : '#ddd';
+      const col = (x) => `<b style="color:#${new THREE.Color(x.color).getHexString()}">${x.name}</b>`;
+      this.hud.feed(`${col(k)} ${NADES[m.w] ? '💥' : WEAPONS[m.w]?.melee || !m.w ? '🔪' : '🔫'} ${v ? col(v) : '?'} <small style="color:${wc}">${wn}</small>${m.hs ? ' <span title="Tir à la tête">🎯</span>' : ''}`);
+    }
+    if (v && !this.skipRender) { const [pan, d] = this.panAt(v.x, v.z); if (d < 30) sfx.fall(1 - d / 30, pan, d / 40); }
     if (m.killer === this.myId && m.victim !== this.myId) { sfx.kill(); this.kills++; this.hud.centerMsg(`Éliminé : ${v?.name}`, 1500); }
     if (m.victim === this.myId) {
+      this.stats.tEnd ||= performance.now();
       this.me.inv.slots = [null, null];
       this.syncWeaponVisual(this.me);
       this.myPlace = m.place;
@@ -480,7 +513,7 @@ export class Game {
       this.spectate = k && k !== v ? k.id : null;
       this.hud.centerMsg(`Tu es éliminé ! #${m.place}`, 3000);
       setTimeout(() => {
-        if (this.running && this.state === 'play') this.hud.showDeath(this.myPlace, this.killerName, this.kills, this.mode);
+        if (this.running && this.state === 'play') this.hud.showDeath(this.myPlace, this.killerName, this.kills, this.mode, this.statLines());
       }, 2600);
     }
   }
@@ -501,8 +534,9 @@ export class Game {
     const w = this.ents.get(winnerId);
     setTimeout(() => {
       if (!this.running) return;
-      if (winnerId === this.myId) { sfx.kill(); this.hud.showEnd(true, null, this.kills, this.mode); }
-      else this.hud.showEnd(false, w?.name, this.kills, this.mode, this.myPlace);
+      this.stats.tEnd ||= performance.now();
+      if (winnerId === this.myId) { sfx.kill(); this.hud.showEnd(true, null, this.kills, this.mode, 0, this.statLines()); }
+      else this.hud.showEnd(false, w?.name, this.kills, this.mode, this.myPlace, this.statLines());
     }, 1200);
     if (winnerId === this.myId) this.hud.centerMsg('🏆 VICTOIRE ROYALE ! 🏆', 4000);
   }
@@ -522,6 +556,7 @@ export class Game {
     }
     inv.fireCd = w.rate;
     if (slot) slot.mag--;
+    if (e === this.me) { this.shotN++; if (!w.melee) this.stats.shots++; }
     if (w.cycle && slot.mag > 0) e.cycleT = Math.min(0.32, w.rate * 0.3);
     e.char.recoil = 1;
     const isMe = e === this.me;
@@ -573,14 +608,14 @@ export class Game {
         const ux = (end.x - chest.x) / dd, uy = (end.y - chest.y) / dd, uz = (end.z - chest.z) / dd;
         const r2 = this.map.phys.raycast(chest.x, chest.y, chest.z, ux, uy, uz, dd);
         end.x = chest.x + ux * r2.dist; end.y = chest.y + uy * r2.dist; end.z = chest.z + uz * r2.dist;
-        hitEnt = null;
+        hitEnt = null; wr.box = r2.box;
       }
       if (hitEnt) {
         const falloff = bestT > w.range * 0.5 ? 0.75 : 1;
         this.dealHit(e, hitEnt, w.dmg * (head ? 2 : 1) * falloff, head, slot.key);
       }
       if (!firstEnd || p < 3) {
-        const fxm = { t: 'fx', w: slot.key, s: [muzzle.x, muzzle.y, muzzle.z].map(v => +v.toFixed(2)), e: [end.x, end.y, end.z].map(v => +v.toFixed(2)), h: hitEnt ? 1 : 0 };
+        const fxm = { t: 'fx', w: slot.key, s: [muzzle.x, muzzle.y, muzzle.z].map(v => +v.toFixed(2)), e: [end.x, end.y, end.z].map(v => +v.toFixed(2)), h: hitEnt ? 1 : 0, mt: hitEnt ? 'f' : this.bulletMat(wr.box, end.x, end.z) };
         this.showShotFx(e.id, fxm, p > 0, isMe && this.vm ? this.vm.muzzleWorld(new THREE.Vector3()) : null);
         if (p === 0 || w.pellets > 1) {
           if (this.mode === 'host') this.net.broadcast({ ...fxm, from: e.id });
@@ -663,6 +698,13 @@ export class Game {
   }
 
   dealHit(attacker, target, dmg, head, wkey) {
+    if (attacker === this.me && target !== this.me) {
+      const S = this.stats;
+      S.dmg += Math.min(dmg, target.hp + (target.ar || 0));
+      if (wkey) S.wDmg[wkey] = (S.wDmg[wkey] || 0) + dmg;
+      if (WEAPONS[wkey] && !WEAPONS[wkey].melee && this.lastHitShot !== this.shotN) { this.lastHitShot = this.shotN; S.hits++; }
+      if (head) S.heads++;
+    }
     if (attacker === this.me) {
       this.hud.hitmarker(head);
       head ? sfx.head() : sfx.hit();
@@ -679,6 +721,50 @@ export class Game {
     if (slot.mag >= w.mag || slot.reserve <= 0) return;
     inv.reloadT = w.reload;
     e.cycleT = 0;
+    // les autres joueurs entendent ce rechargement
+    if (this.mode === 'host') this.net.broadcast({ t: 'rl', id: e.id, k: slot.key, r: slot.rar || 0 });
+    else if (this.mode === 'client' && e === this.me) this.net.send({ t: 'rl', k: slot.key, r: slot.rar || 0 });
+  }
+  // rechargement d'un joueur distant : on rejoue seulement ses bruitages, au bon rythme
+  remoteReload(e, k, r) {
+    if (!e || e === this.me || (this.isHost && e.isBot)) return;
+    const w = wstats(k, r);
+    e.rrl = w.reloadSeq ? { seq: w.reloadSeq, dur: w.reload, t: 0 } : null;
+    if (!w.reloadSeq) this.gearSound(e, ['reload/magin', 1]);
+  }
+  tickRemoteReload(e, dt) {
+    const R = e.rrl;
+    if (!R) return;
+    if (!e.alive) { e.rrl = null; return; }
+    const p0 = R.t / R.dur; R.t += dt; const p1 = Math.min(1, R.t / R.dur);
+    for (const [t, snd] of R.seq) if (t > p0 && t <= p1) this.gearSound(e, snd);
+    if (p1 >= 1) e.rrl = null;
+  }
+  // matière touchée par une balle (pour le bruit d'impact)
+  bulletMat(box, x, z) {
+    if (!box) return 0;
+    if (box === 'ground') { const s = this.surfaceAt(x, z); return s === 'grass' || s === 'carpet' ? 'd' : s === 'wood' ? 'w' : 'c'; }
+    if (box.mat) return box.mat;
+    return box.maxY - box.minY >= 2.3 ? 'c' : 'w';
+  }
+  // position sonore d'un point : [pan gauche/droite, distance à la caméra]
+  panAt(x, z) {
+    const cam = this.camera.position, dx = x - cam.x, dz = z - cam.z, d = Math.hypot(dx, dz);
+    const yaw = this.me?.alive ? this.me.yaw : (this.specYaw ?? this.me?.yaw ?? 0);
+    return [d > 0.5 ? (dx * Math.cos(yaw) - dz * Math.sin(yaw)) / d * 0.75 : 0, d];
+  }
+  statLines() {
+    const S = this.stats, fav = Object.entries(S.wDmg).sort((a, b) => b[1] - a[1])[0];
+    const sec = Math.max(0, Math.round(((S.tEnd || performance.now()) - (S.t0 || performance.now())) / 1000));
+    const fn = fav ? (WEAPONS[fav[0]]?.name || NADES[fav[0]]?.name || fav[0]) : '—';
+    return [
+      ['Éliminations', this.kills],
+      ['Dégâts infligés', Math.round(S.dmg)],
+      ['Précision', S.shots ? Math.round(100 * S.hits / S.shots) + ' %' : '—'],
+      ['Tirs à la tête', S.heads],
+      ['Temps de survie', `${Math.floor(sec / 60)} min ${String(sec % 60).padStart(2, '0')}`],
+      ['Arme préférée', fn],
+    ];
   }
 
   // avance le rechargement et joue les bruitages (chargeur, culasse, cartouches...) au bon moment
@@ -730,6 +816,13 @@ export class Game {
         vol = Math.max(vol, 0.12 * (1 - d / 120));   // un tir s'entend de loin
       }
       if (!playGun(W?.sfx, vol * q * (e === this.me ? 0.8 : 1), pan, W?.quiet, dist)) playShot(W?.sound || 'pistol', vol * q);
+      // pompe / culasse d'un joueur distant après son tir
+      if (W?.cycle && e && e !== this.me && !(this.isHost && e.isBot)) setTimeout(() => this.running && this.gearSound(e, W.cycle), Math.min(320, W.rate * 300));
+    }
+    // bruit d'impact (mur, bois, métal, terre, corps)
+    if (!this.skipRender && (m.h || m.mt)) {
+      const [ip, idist] = this.panAt(m.e[0], m.e[2]);
+      if (idist < 40) playImpact(m.h ? 'f' : m.mt, (1 - idist / 40) ** 1.3 * (silent ? 0.6 : 1), ip, idist / 50);
     }
     const s = localStart || new THREE.Vector3(...m.s), en = new THREE.Vector3(...m.e);
     // traçante
@@ -1048,7 +1141,7 @@ export class Game {
     const me = this.me;
     const look = inp.readLook();
     if (me.alive) {
-      const zoomK = this.input.aim && WEAPONS[me.weapon]?.scope ? WEAPONS[me.weapon].zoom : this.input.aim ? 0.7 : 1;
+      const zoomK = (this.input.aim && WEAPONS[me.weapon]?.scope ? WEAPONS[me.weapon].zoom : this.input.aim ? 0.7 : 1) * (this.input.aim ? this.input.sensAim : 1);
       me.yaw -= look.dx * zoomK;
       me.pitch = clamp(me.pitch - look.dy * zoomK, -1.25, 1.2);
       if (this.recoilKick) { me.pitch = Math.min(1.2, me.pitch + this.recoilKick); this.recoilKick = 0; }
@@ -1060,6 +1153,7 @@ export class Game {
       if (inp.consume('swap') || inp.consume('jump')) this.nextSpectate();
     }
 
+    if (this.state === 'play' && !this.stats.t0) this.stats.t0 = performance.now();
     // --- hôte : bots, zone, envoi de l'état
     if (this.isHost) {
       if (this.state === 'play') {
@@ -1094,6 +1188,7 @@ export class Game {
       e.char.root.position.set(e.x, e.y, e.z);
       e.char.root.rotation.y = e.yaw;
       this.footsteps(e, dt);
+      this.tickRemoteReload(e, dt);
       e.char.update(dt, { speed: e.speed, pitch: e.pitch, crouch: e.crouch, onGround: e.onGround, dead: !e.alive, moveAngle: e.moveAngle, fists: !e.weapon });
       if (e.tag) e.tag.visible = e.alive;
       if (e === me) e.char.root.visible = !me.alive; // à la 1re personne on ne voit pas son propre corps
@@ -1197,7 +1292,7 @@ export class Game {
     this.nearItem = near;
     if (near && canAct) {
       const slotEmpty = inv.slots.some(s => !s);
-      const auto = (near.kind === 'crate' && (slotEmpty || inv.slots.every(sl => !sl || WEAPONS[sl.key].type === 'pistol'))) || (near.kind === 'weapon' && slotEmpty && !inv.slots.some(s => s && s.key === near.weapon)) || (near.kind === 'nade' && inv.nades[near.nade] < NADES[near.nade].max) || near.kind === 'ammo' && inv.slots.some(s => s && !WEAPONS[s.key].melee) || (near.kind === 'med' && me.hp < 100);
+      const auto = (near.kind === 'crate' && (slotEmpty || inv.slots.every(sl => !sl || WEAPONS[sl.key].type === 'pistol'))) || (near.kind === 'weapon' && slotEmpty && !inv.slots.some(s => s && s.key === near.weapon)) || (near.kind === 'nade' && inv.nades[near.nade] < NADES[near.nade].max) || near.kind === 'ammo' && inv.slots.some(s => s && !WEAPONS[s.key].melee) || (HEALS[near.kind] && me.hp < 100) || (near.kind === 'armor' && (near.ap ?? ARMOR_PTS[near.rar || 0]) > (me.ar || 0));
       if (auto && (near.x - me.x) ** 2 + (near.z - me.z) ** 2 < (near.kind === 'crate' ? 1.25 * 1.25 : 1.1)) this.requestPickup(me, near);
       else if (inp.consume('pick')) this.requestPickup(me, near);
     } else inp.consume('pick');
@@ -1298,6 +1393,13 @@ export class Game {
         z.from = { ...z.to }; z.to = null; z.phase++; z.t = 0;
       }
     } else { z.shrinking = false; z.left = 0; }
+    // soin progressif (grosse trousse)
+    for (const e of this.ents.values()) {
+      if (!(e.healT > 0)) continue;
+      if (!e.alive) { e.healT = 0; continue; }
+      const k = Math.min(dt, e.healT); e.healT -= k;
+      e.hp = Math.min(100, e.hp + e.healRate * k);
+    }
     // dégâts hors zone
     const dps = [2, 4, 7, 10, 15][Math.min(4, z.phase)];
     this.zoneTick = (this.zoneTick || 0) - dt;
@@ -1417,7 +1519,7 @@ export class Game {
       let best = null, bd = needWeapon ? 40 : 14;
       for (const it of this.items.values()) {
         const worst = inv.slots.some(s => !s) ? 0 : Math.min(...inv.slots.map(s => wscore(s.key, s.rar)));
-        const useful = (it.kind === 'crate' && (needWeapon || inv.slots.some(s => !s) || worst < wscore('rifle', 1))) || (it.kind === 'weapon' && (needWeapon || (inv.slots.some(s => !s) && !inv.slots.some(s => s && s.key === it.weapon && (s.rar || 0) >= (it.rar || 0))) || wscore(it.weapon, it.rar || 0) > worst * 1.25)) || (it.kind === 'med' && e.hp < 70) || (it.kind === 'ammo' && armed && !WEAPONS[slot.key].melee && slot.reserve < wstats(slot.key, slot.rar).mag) || (it.kind === 'nade' && inv.nades[it.nade] < 2);
+        const useful = (it.kind === 'crate' && (needWeapon || inv.slots.some(s => !s) || worst < wscore('rifle', 1))) || (it.kind === 'weapon' && (needWeapon || (inv.slots.some(s => !s) && !inv.slots.some(s => s && s.key === it.weapon && (s.rar || 0) >= (it.rar || 0))) || wscore(it.weapon, it.rar || 0) > worst * 1.25)) || (HEALS[it.kind] && e.hp < (it.kind === 'bandage' ? 85 : 70)) || (it.kind === 'armor' && (it.ap ?? ARMOR_PTS[it.rar || 0]) > (e.ar || 0)) || (it.kind === 'ammo' && armed && !WEAPONS[slot.key].melee && slot.reserve < wstats(slot.key, slot.rar).mag) || (it.kind === 'nade' && inv.nades[it.nade] < 2);
         if (!useful) continue;
         const d = Math.hypot((it.ax ?? it.x) - e.x, (it.az ?? it.z) - e.z);
         if (d < bd && Math.hypot(it.x - z.cx, it.z - z.cz) < z.r) { bd = d; best = it; }

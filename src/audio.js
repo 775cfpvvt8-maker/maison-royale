@@ -1,5 +1,15 @@
 // Sons WebAudio : tirs = vrais enregistrements (CC0), le reste est synthétisé
-let ctx = null, master = null, noiseBuf = null;
+let ctx = null, master = null, noiseBuf = null, busGun = null, busStep = null;
+// réglages de volume (0..1) : général, armes, pas — sauvegardés par main.js
+const VOL = { master: 1, guns: 1, steps: 1 };
+export function setVolumes(v) { Object.assign(VOL, v); applyVolumes(); }
+export const getVolumes = () => ({ ...VOL });
+function applyVolumes() {
+  if (!ctx) return;
+  master.gain.value = 0.5 * VOL.master;
+  busGun.gain.value = VOL.guns;
+  busStep.gain.value = VOL.steps;
+}
 
 export function initAudio() {
   if (ctx) { if (ctx.state === 'suspended') ctx.resume(); return; }
@@ -8,6 +18,9 @@ export function initAudio() {
     master = ctx.createGain();
     master.gain.value = 0.5;
     master.connect(ctx.destination);
+    busGun = ctx.createGain(); busGun.connect(master);
+    busStep = ctx.createGain(); busStep.connect(master);
+    applyVolumes();
     noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 1, ctx.sampleRate);
     const d = noiseBuf.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
@@ -18,7 +31,12 @@ export function initAudio() {
 // ---- vrais sons d'armes (chargés une fois, décodés en mémoire)
 const samples = {};
 let sampleNames = [], voices = 0;
-export function setGunSamples(names) { sampleNames = names; if (ctx) loadSamples(); }
+// sons d'interface / objets / impacts / pas (toujours chargés)
+const EXTRA = ['ui/hit', 'ui/head', 'ui/glass1', 'ui/glass2', 'ui/crate', 'ui/latch', 'ui/weapon', 'ui/dry', 'ui/fall',
+  'ui/bandage', 'ui/zip', 'ui/armor', 'impact/conc1', 'impact/conc2', 'impact/wood2', 'impact/dirt1', 'impact/dirt2',
+  'impact/ric1', 'impact/ric2', 'impact/flesh2', 'impact/flesh3',
+  ...['wood', 'carpet', 'concrete', 'grass'].flatMap(s => [0, 1, 2, 3, 4].map(i => `steps/${s}${i}`))];
+export function setGunSamples(names) { sampleNames = [...new Set([...names, ...EXTRA])]; if (ctx) loadSamples(); }
 function loadSamples() {
   for (const n of sampleNames) {
     if (samples[n] !== undefined) continue;
@@ -45,7 +63,8 @@ export function playGun(sfx, vol = 1, pan = 0, quiet = false, dist = 0) {
   if (cut < 17000) { const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = Math.max(500, cut); node.connect(f); node = f; }
   const g = ctx.createGain(); g.gain.value = vol * 0.95; node.connect(g); node = g;
   if (pan && ctx.createStereoPanner) { const sp = ctx.createStereoPanner(); sp.pan.value = Math.max(-1, Math.min(1, pan)); node.connect(sp); node = sp; }
-  node.connect(master);
+  const n0 = sfx[0];
+  node.connect(n0.startsWith('steps/') ? busStep : (!n0.includes('/') || n0.startsWith('reload/')) ? busGun : master);
   voices++; src.onended = () => voices--;
   src.start(t);
   return true;
@@ -73,7 +92,7 @@ export function playShot(kind, vol = 1) {
   const g = ctx.createGain();
   g.gain.setValueAtTime(p.vol * vol, t);
   g.gain.exponentialRampToValueAtTime(0.001, t + p.dur);
-  src.connect(f); f.connect(g); g.connect(master);
+  src.connect(f); f.connect(g); g.connect(busGun);
   src.start(t, Math.random() * 0.5, p.dur + 0.05);
   // "boum" grave
   const o = ctx.createOscillator();
@@ -83,7 +102,7 @@ export function playShot(kind, vol = 1) {
   const og = ctx.createGain();
   og.gain.setValueAtTime(p.vol * vol * 0.8, t);
   og.gain.exponentialRampToValueAtTime(0.001, t + p.dur);
-  o.connect(og); og.connect(master);
+  o.connect(og); og.connect(busGun);
   o.start(t); o.stop(t + p.dur + 0.05);
 }
 
@@ -168,12 +187,18 @@ const STEP_SND = {
   carpet:   { f: 380,  q: 0.6, dur: 0.07, thump: 90,  tv: 0.35, nv: 0.3 },
   grass:    { f: 2800, q: 0.45, dur: 0.14, thump: 0,  tv: 0,   nv: 0.6 },
 };
-export function playStep(surface = 'grass', vol = 0.3, pan = 0) {
+// vrais pas enregistrés (Kenney, CC0) : 5 variantes par sol, le carrelage = béton plus aigu
+const STEP_REAL = { wood: ['wood', 1, 0.8], carpet: ['carpet', 1, 0.75], concrete: ['concrete', 1, 0.7], tile: ['concrete', 1.18, 0.6], grass: ['grass', 1, 0.55] };
+let lastStep = -1;
+export function playStep(surface = 'grass', vol = 0.3, pan = 0, dist = 0) {
   if (!ctx || vol < 0.01) return;
+  const r = STEP_REAL[surface] || STEP_REAL.grass;
+  let i = Math.floor(Math.random() * 5); if (i === lastStep) i = (i + 1) % 5; lastStep = i;
+  if (playGun(['steps/' + r[0] + i, r[1]], vol * r[2] * 2.2, pan, false, dist)) return;
   const p = STEP_SND[surface] || STEP_SND.grass;
   const t = ctx.currentTime, rv = 0.85 + Math.random() * 0.3;
-  let out = master;
-  if (pan && ctx.createStereoPanner) { const sp = ctx.createStereoPanner(); sp.pan.value = Math.max(-1, Math.min(1, pan)); sp.connect(master); out = sp; }
+  let out = busStep;
+  if (pan && ctx.createStereoPanner) { const sp = ctx.createStereoPanner(); sp.pan.value = Math.max(-1, Math.min(1, pan)); sp.connect(busStep); out = sp; }
   const src = ctx.createBufferSource(); src.buffer = noiseBuf; src.playbackRate.value = rv;
   const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = p.f * rv; f.Q.value = p.q;
   const g = ctx.createGain();
@@ -195,17 +220,38 @@ export function playStep(surface = 'grass', vol = 0.3, pan = 0) {
   }
 }
 
+const pick = a => a[Math.floor(Math.random() * a.length)];
+// impact de balle selon la matière : 'c' béton/pierre, 'w' bois, 'm' métal, 'd' terre/herbe, 'f' chair
+const IMPACTS = { c: ['impact/conc1', 'impact/conc2'], w: ['fx/wood', 'impact/wood2'], m: ['fx/metal1', 'fx/metal2'],
+  d: ['impact/dirt1', 'impact/dirt2'], f: ['fx/flesh', 'impact/flesh2', 'impact/flesh3'] };
+export function playImpact(mat = 'c', vol = 1, pan = 0, dist = 0) {
+  if (vol < 0.03) return;
+  const k = mat === 'f' ? 0.55 : mat === 'd' ? 0.45 : 0.4;
+  playGun([pick(IMPACTS[mat] || IMPACTS.c), 1], vol * k, pan, false, dist);
+  if ((mat === 'c' || mat === 'm') && Math.random() < 0.18) playGun([pick(['impact/ric1', 'impact/ric2']), 1], vol * 0.3, pan, false, dist);
+}
+
 export const sfx = {
-  hit: () => playBeep(1200, 0.05, 0.15, 'triangle'),
-  head: () => { playBeep(1600, 0.06, 0.2, 'triangle'); },
+  hit: () => playFx(['ui/hit', 1.1], 0.45) || playBeep(1200, 0.05, 0.15, 'triangle'),
+  head: () => { playFx(['ui/hit', 1.35], 0.5) || playBeep(1600, 0.06, 0.2, 'triangle'); playFx(['ui/head', 1], 0.55); },
   pickup: () => { playBeep(660, 0.06, 0.2, 'sine'); setTimeout(() => playBeep(990, 0.08, 0.2, 'sine'), 60); },
+  weapon: () => playFx(['ui/weapon', 1], 0.6) || sfx.pickup(),
+  ammo: () => playFx(['reload/magin', 1.15], 0.5) || sfx.pickup(),
+  bandage: () => playFx(['ui/bandage', 1], 0.6) || sfx.heal(),
+  medkit: () => playFx(['ui/zip', 1], 0.6) || sfx.heal(),
+  armor: () => playFx(['ui/armor', 0.9], 0.65) || sfx.pickup(),
+  fall: (v = 1, pan = 0, dist = 0) => playFx(['ui/fall', 1], 0.6 * v, pan, dist),
   reload: () => { playBeep(300, 0.05, 0.2); setTimeout(() => playBeep(450, 0.05, 0.2), 120); },
-  empty: () => playBeep(200, 0.04, 0.15),
+  empty: () => playFx(['ui/dry', 1], 0.5) || playBeep(200, 0.04, 0.15),
   hurt: () => playBeep(140, 0.15, 0.3, 'sawtooth'),
   kill: () => { playBeep(500, 0.08, 0.25, 'sine'); setTimeout(() => playBeep(750, 0.08, 0.25, 'sine'), 90); setTimeout(() => playBeep(1000, 0.12, 0.25, 'sine'), 180); },
   heal: () => { playBeep(520, 0.1, 0.2, 'sine'); setTimeout(() => playBeep(780, 0.15, 0.2, 'sine'), 100); },
   step: (v) => playShot('punch', 0.08 * v),
-  glass: (v = 1) => playGlass(v),
+  glass: (v = 1, pan = 0) => playFx([Math.random() < 0.5 ? 'ui/glass1' : 'ui/glass2', 1], 0.75 * v, pan, 1 - v) || playGlass(v),
   rare: (r = 2) => { const n = r >= 3 ? [523, 659, 784, 1047, 1319] : [587, 740, 880, 1175]; n.forEach((f, i) => setTimeout(() => playBeep(f, 0.11, 0.22, 'triangle'), i * 75)); },
-  crate: (v = 1) => { if (v < 0.03) return; playShot('punch', 0.5 * v); setTimeout(() => playBeep(240, 0.09, 0.18 * v, 'square'), 40); setTimeout(() => playBeep(360, 0.07, 0.12 * v, 'triangle'), 140); },
+  crate: (v = 1, pan = 0) => {
+    if (v < 0.03) return;
+    if (playFx(['ui/latch', 1], 0.6 * v, pan, 1 - v)) { setTimeout(() => playFx(['ui/crate', 1], 0.75 * v, pan, 1 - v), 160); return; }
+    playShot('punch', 0.5 * v); setTimeout(() => playBeep(240, 0.09, 0.18 * v, 'square'), 40); setTimeout(() => playBeep(360, 0.07, 0.12 * v, 'triangle'), 140);
+  },
 };
