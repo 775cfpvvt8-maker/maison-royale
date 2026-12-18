@@ -8,10 +8,13 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="description" content="Maison Royale : battle royale 3D gratuit en ligne dans une maison, une école, un supermarché ou un manoir. Joue seul contre des bots ou jusqu'à 10 amis, en équipes ou en match à mort, sur téléphone ou ordinateur, sans téléchargement." />
   <title>Maison Royale – Jeu battle royale 3D gratuit en ligne</title>
-  <meta name="claude:search" content="Maison Royale est un jeu de tir battle royale en 3D qui se joue dans une maison générée au hasard. On choisit une petite, moyenne ou grande maison, on ajoute des bots, on ouvre des caisses d'armes (45 armes dont des armes de corps à corps, de Commune à Mythique, des grenades et des gilets pare-balles), on se soigne avec bandages et trousses, et on reste dans la zone qui rétrécit. Jouable au clavier et à la souris ou sur téléphone avec joystick et boutons tactiles." />
+  <meta name="claude:search" content="Maison Royale est un jeu de tir battle royale en 3D gratuit qui se joue dans le navigateur, sur téléphone ou ordinateur. 6 cartes générées au hasard (petite, moyenne et grande maison, école, supermarché, manoir), 3 modes (battle royale, équipes, match à mort), jusqu'à 10 joueurs en ligne avec un code ou seul contre des bots. Plus de 40 armes en 4 raretés, accessoires, grenades, gilets, soins et portes à barricader." />
   <meta name="google-site-verification" content="pmDS4JRXmPriT_TxPKP42ymA_xuxkDpWDLG2ErPHMOc" />
   <link rel="canonical" href="https://775cfpvvt8-maker.github.io/maison-royale/" />
-  <meta name="robots" content="index, follow" />
+  <link rel="alternate" hreflang="fr" href="https://775cfpvvt8-maker.github.io/maison-royale/" />
+  <link rel="alternate" hreflang="en" href="https://775cfpvvt8-maker.github.io/maison-royale/en/" />
+  <link rel="alternate" hreflang="x-default" href="https://775cfpvvt8-maker.github.io/maison-royale/" />
+  <meta name="robots" content="index, follow, max-image-preview:large" />
   <meta property="og:type" content="website" />
   <meta property="og:locale" content="fr_FR" />
   <meta property="og:site_name" content="Maison Royale" />
@@ -45,7 +48,15 @@
     "operatingSystem": "Tous (navigateur)",
     "playMode": ["SinglePlayer", "MultiPlayer"],
     "numberOfPlayers": { "@type": "QuantitativeValue", "minValue": 1, "maxValue": 10 },
-    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "EUR" }
+    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "EUR", "availability": "https://schema.org/InStock" },
+    "screenshot": [
+      "https://775cfpvvt8-maker.github.io/maison-royale/img/maison.jpg",
+      "https://775cfpvvt8-maker.github.io/maison-royale/img/ecole-classe.jpg",
+      "https://775cfpvvt8-maker.github.io/maison-royale/img/supermarche-rayons.jpg",
+      "https://775cfpvvt8-maker.github.io/maison-royale/img/manoir-bibliotheque.jpg"
+    ],
+    "keywords": "battle royale gratuit, jeu de tir navigateur, jeu en ligne entre amis, jeu sans téléchargement, FPS mobile",
+    "isAccessibleForFree": true
   }
   </script>
   <link rel="stylesheet" href="./src/style.css" />
@@ -54,7 +65,8 @@
   <canvas id="game"></canvas>
   <noscript>
     <h1>Maison Royale – jeu battle royale 3D gratuit</h1>
-    <p>Maison Royale est un jeu de tir battle royale en 3D qui se joue directement dans le navigateur, sur téléphone ou ordinateur. Choisis une petite, moyenne ou grande maison, ouvre des caisses pour trouver 45 armes au hasard (pistolets, mitraillettes, fusils à pompe, fusils d'assaut, mitrailleuses, snipers, couteau, katana, hache…) des grenades et des gilets pare-balles en rareté Commune, Rare, Légendaire ou Mythique, soigne-toi avec bandages et trousses, reste dans la zone et sois le dernier survivant. Joue seul contre des bots ou en ligne jusqu'à 10 joueurs avec un code de partie. Active JavaScript pour jouer.</p>
+    <p>Maison Royale est un jeu de tir battle royale en 3D qui se joue directement dans le navigateur, sur téléphone ou ordinateur, sans téléchargement. Choisis une des 6 cartes générées au hasard (petite, moyenne ou grande maison, école, supermarché, manoir), ouvre des caisses pour trouver plus de 40 armes en rareté Commune, Rare, Légendaire ou Mythique, des accessoires, des grenades et des gilets pare-balles, barricade les portes, reste dans la zone et sois le dernier survivant. Joue seul contre des bots ou en ligne jusqu'à 10 joueurs, en battle royale, en équipes ou en match à mort. Active JavaScript pour jouer.</p>
+    <p><a href="cartes/">Les cartes</a> · <a href="comment-jouer/">Comment jouer</a> · <a href="jouer-entre-amis/">Jouer entre amis</a> · <a href="en/">English</a></p>
   </noscript>
 
   <!-- ====== MENU ====== -->
@@ -126,6 +138,7 @@
       </div>
       <button class="big hidden" id="btnInstall">📲 Installer le jeu</button>
       <p class="help" id="controlsHelp"></p>
+      <nav class="guide-links"><a href="cartes/">Les cartes</a> · <a href="comment-jouer/">Comment jouer</a> · <a href="jouer-entre-amis/">Jouer entre amis</a> · <a href="en/" hreflang="en">English</a></nav>
     </div>
   </div>
 
