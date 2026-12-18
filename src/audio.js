@@ -122,6 +122,42 @@ export function playSwing(vol = 1) {
   src.connect(f); f.connect(g); g.connect(master); src.start(t, Math.random() * 0.5, 0.3);
 }
 
+
+// bruit de pas selon le sol ; pan : -1 (gauche) .. 1 (droite)
+const STEP_SND = {
+  wood:     { f: 650,  q: 0.9, dur: 0.09, thump: 110, tv: 0.7, nv: 0.55 },
+  tile:     { f: 2600, q: 1.4, dur: 0.05, thump: 170, tv: 0.35, nv: 0.5 },
+  concrete: { f: 1500, q: 0.8, dur: 0.07, thump: 130, tv: 0.45, nv: 0.55 },
+  carpet:   { f: 380,  q: 0.6, dur: 0.07, thump: 90,  tv: 0.35, nv: 0.3 },
+  grass:    { f: 2800, q: 0.45, dur: 0.14, thump: 0,  tv: 0,   nv: 0.6 },
+};
+export function playStep(surface = 'grass', vol = 0.3, pan = 0) {
+  if (!ctx || vol < 0.01) return;
+  const p = STEP_SND[surface] || STEP_SND.grass;
+  const t = ctx.currentTime, rv = 0.85 + Math.random() * 0.3;
+  let out = master;
+  if (pan && ctx.createStereoPanner) { const sp = ctx.createStereoPanner(); sp.pan.value = Math.max(-1, Math.min(1, pan)); sp.connect(master); out = sp; }
+  const src = ctx.createBufferSource(); src.buffer = noiseBuf; src.playbackRate.value = rv;
+  const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = p.f * rv; f.Q.value = p.q;
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(p.nv * vol, t + 0.008);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + p.dur * rv);
+  src.connect(f); f.connect(g); g.connect(out);
+  src.start(t, Math.random() * 0.8, p.dur + 0.05);
+  if (surface === 'grass') {   // deuxième froissement
+    const s2 = ctx.createBufferSource(); s2.buffer = noiseBuf;
+    const f2 = ctx.createBiquadFilter(); f2.type = 'highpass'; f2.frequency.value = 3500;
+    const g2 = ctx.createGain(); g2.gain.setValueAtTime(0.0001, t + 0.03); g2.gain.exponentialRampToValueAtTime(0.3 * vol, t + 0.05); g2.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+    s2.connect(f2); f2.connect(g2); g2.connect(out); s2.start(t, Math.random() * 0.8, 0.2);
+  }
+  if (p.thump) {
+    const o = ctx.createOscillator(); o.type = 'sine';
+    o.frequency.setValueAtTime(p.thump * rv, t); o.frequency.exponentialRampToValueAtTime(p.thump * 0.5, t + 0.06);
+    const og = ctx.createGain(); og.gain.setValueAtTime(p.tv * vol, t); og.gain.exponentialRampToValueAtTime(0.0001, t + 0.07);
+    o.connect(og); og.connect(out); o.start(t); o.stop(t + 0.09);
+  }
+}
+
 export const sfx = {
   hit: () => playBeep(1200, 0.05, 0.15, 'triangle'),
   head: () => { playBeep(1600, 0.06, 0.2, 'triangle'); },

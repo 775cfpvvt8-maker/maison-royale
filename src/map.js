@@ -115,6 +115,8 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
   B.box(X0 - 1.4, 0, Z0 - 1.4, X0 + W + 1.4, 0.025, Z0 + Dp + 1.4, [null, null, 'path', null, null, null]);
   const floorOf = { salon: 'wood0', cuisine: 'tileDark', chambre: r() < 0.5 ? 'wood2' : 'carpetB', bain: 'tile', bureau: 'wood1', jeux: 'carpetR', garage: 'concrete' };
   for (const room of rooms) B.box(room.x0, 0.025, room.z0, room.x1, 0.04, room.z1, [null, null, floorOf[room.type], null, null, null]);
+  // son des pas selon le sol
+  for (const room of rooms) { const f = floorOf[room.type]; room.step = f.startsWith('wood') ? 'wood' : f.startsWith('carpet') ? 'carpet' : f === 'concrete' ? 'concrete' : 'tile'; }
   // plafonds (une seule face, visible d'en dessous)
   for (const room of rooms) {
     B.box(room.x0, WALL_H, room.z0, room.x1, WALL_H + 0.01, room.z1, [null, null, null, 'ceiling', null, null]);

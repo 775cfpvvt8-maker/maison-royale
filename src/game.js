@@ -4,7 +4,7 @@ import { generateMap } from './map.js';
 import { Character, nameTag } from './character.js';
 import { WEAPONS, FIST, RARITIES, NADES, NADE_KEYS, pickupModel, wstats, wscore, rollWeapon, rollNade, nadeMesh } from './weapons.js';
 import { rayVsCharacter, PLAYER_HEIGHT } from './physics.js';
-import { playShot, playBoom, playHiss, playSwing, sfx } from './audio.js';
+import { playShot, playBoom, playHiss, playSwing, playStep, sfx } from './audio.js';
 import { clamp, angleLerp, angleDiff, mulberry32 } from './util.js';
 import * as T from './textures.js';
 import { ViewModel } from './viewmodel.js';
@@ -908,6 +908,44 @@ export class Game {
     }
   }
 
+  // ---------------------------------------------------------------- bruits de pas
+  surfaceAt(x, z) {
+    const h = this.map.house;
+    if (x > h.x0 && x < h.x1 && z > h.z0 && z < h.z1) {
+      const rm = this.map.rooms.find(r => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1);
+      return rm?.step || 'wood';
+    }
+    // dalles et marches autour de la maison
+    if (x > h.x0 - 1.6 && x < h.x1 + 1.6 && z > h.z0 - 1.6 && z < h.z1 + 1.6) return 'concrete';
+    return 'grass';
+  }
+  footsteps(e, dt) {
+    if (this.skipRender) return;
+    const isMe = e === this.me;
+    // atterrissage après un saut
+    if (e.alive && e.onGround && e.wasAir) this.stepSound(e, 1.6);
+    e.wasAir = !e.onGround;
+    if (!e.alive || !e.onGround || e.speed < 0.8) { e.stepAcc = 0.55; return; }
+    const stride = 0.9 + e.speed * 0.15;
+    e.stepAcc = (e.stepAcc ?? 0.55) + e.speed * dt / stride;
+    if (e.stepAcc >= 1) {
+      e.stepAcc -= 1;
+      this.stepSound(e, e.crouch ? 0.35 : e.speed > 5 ? 1.25 : 1);
+      if (isMe) this.lastStep = performance.now();
+    }
+  }
+  stepSound(e, k) {
+    const s = this.surfaceAt(e.x, e.z);
+    if (e === this.me) { playStep(s, 0.32 * k, 0); return; }
+    const cam = this.camera.position, dx = e.x - cam.x, dz = e.z - cam.z, d = Math.hypot(dx, dz);
+    if (d > 28) return;
+    // direction gauche / droite par rapport au regard
+    const yaw = this.me.alive ? this.me.yaw : (this.specYaw ?? this.me.yaw);
+    const rx = Math.cos(yaw), rz = -Math.sin(yaw);
+    const pan = d > 0.5 ? (dx * rx + dz * rz) / d * 0.8 : 0;
+    playStep(s, 0.42 * k * (1 - d / 28) ** 1.6, pan);
+  }
+
   updateFx(dt) {
     for (let i = this.fx.length - 1; i >= 0; i--) {
       const f = this.fx[i];
@@ -1005,6 +1043,7 @@ export class Game {
     for (const e of this.ents.values()) {
       e.char.root.position.set(e.x, e.y, e.z);
       e.char.root.rotation.y = e.yaw;
+      this.footsteps(e, dt);
       e.char.update(dt, { speed: e.speed, pitch: e.pitch, crouch: e.crouch, onGround: e.onGround, dead: !e.alive, moveAngle: e.moveAngle, fists: !e.weapon });
       if (e.tag) e.tag.visible = e.alive;
       if (e === me) e.char.root.visible = !me.alive; // à la 1re personne on ne voit pas son propre corps
