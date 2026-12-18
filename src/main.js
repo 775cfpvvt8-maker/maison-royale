@@ -5,7 +5,9 @@ import { setAnisotropy } from './textures.js';
 import { Hud } from './hud.js';
 import { Input } from './input.js';
 import { HostNet, ClientNet, makeCode, MAX_PLAYERS } from './net.js';
-import { initAudio } from './audio.js';
+import { initAudio, setGunSamples } from './audio.js';
+import { GUN_SAMPLES } from './weapons.js';
+setGunSamples(GUN_SAMPLES);
 import { PLAYER_COLORS, botName, isTouchDevice, mulberry32 } from './util.js';
 
 const $ = (id) => document.getElementById(id);

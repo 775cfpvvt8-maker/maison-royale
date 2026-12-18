@@ -79,6 +79,18 @@ const DEFS = [
 ];
 export const WEAPONS = {};
 for (const [key, name, type, o] of DEFS) WEAPONS[key] = { ...BASE[type], type, name, ...o };
+// vrais enregistrements (Free Firearm Sound Library, CC0) : [fichier, hauteur]
+const GUN_SFX = {
+  pistol: ['ppq', 1], compact: ['bersa', 1.05], deagle: ['m1911', 0.85], revolver: ['sw642', 0.95],
+  silencer: ['supp22', 1], machpistol: ['ruger22', 1.05], blaster: ['ar15', 1.3],
+  smg: ['m45', 1], uzi: ['ppsh', 1.1], vector: ['m45', 1.12], p90: ['ppsh', 1.04], tacsmg: ['supp22', 0.85], heavysmg: ['ppsh', 0.9],
+  shotgun: ['mossberg', 1], doublebarrel: ['cd', 0.95], tacshotgun: ['nova', 1], autoshotgun: ['nova', 1.08], sawedoff: ['cd', 0.88], slug: ['model12', 0.92],
+  rifle: ['ar15', 1], ak: ['ak47', 1], m4: ['ar15', 1.06], burst: ['sks', 1.1], stealthar: ['supp22', 0.7], bullpup: ['ar15', 0.97], battle: ['sks', 0.95], marksman: ['marlin', 1],
+  lmg: ['ak47', 0.92], minigun: ['m45', 0.9], lightmg: ['ak47', 1.05],
+  sniper: ['tikka', 1], heavysniper: ['mosin', 0.85], dmr: ['arisaka', 1.05], semisniper: ['m1894', 1], silentsniper: ['savage', 1], hunting: ['m1917', 1], railgun: ['mosin', 0.7],
+};
+for (const k in GUN_SFX) if (WEAPONS[k]) WEAPONS[k].sfx = GUN_SFX[k];
+export const GUN_SAMPLES = [...new Set(Object.values(GUN_SFX).map(v => v[0]))];
 export const FIST = { name: 'Poings', dmg: 18, rate: 0.45, mag: Infinity, range: 1.9, melee: true, spread: 0 };
 export const WEAPON_KEYS = Object.keys(WEAPONS);
 

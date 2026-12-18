@@ -1,4 +1,4 @@
-// Sons synthétisés avec WebAudio (aucun fichier audio à télécharger)
+// Sons WebAudio : tirs = vrais enregistrements (CC0), le reste est synthétisé
 let ctx = null, master = null, noiseBuf = null;
 
 export function initAudio() {
@@ -11,7 +11,42 @@ export function initAudio() {
     noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 1, ctx.sampleRate);
     const d = noiseBuf.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    loadSamples();
   } catch (e) { ctx = null; }
+}
+
+// ---- vrais sons d'armes (chargés une fois, décodés en mémoire)
+const samples = {};
+let sampleNames = [], voices = 0;
+export function setGunSamples(names) { sampleNames = names; if (ctx) loadSamples(); }
+function loadSamples() {
+  for (const n of sampleNames) {
+    if (samples[n] !== undefined) continue;
+    samples[n] = null;
+    fetch(`sfx/guns/${n}.mp3`).then(r => r.ok ? r.arrayBuffer() : Promise.reject())
+      .then(b => new Promise((ok, ko) => ctx.decodeAudioData(b, ok, ko)))
+      .then(buf => { samples[n] = buf; }).catch(() => { delete samples[n]; });
+  }
+}
+// sfx = [fichier, hauteur] ; dist = 0 (sur soi) .. 1 (loin) ; renvoie false si pas encore chargé
+export function playGun(sfx, vol = 1, pan = 0, quiet = false, dist = 0) {
+  if (!ctx || vol < 0.02 || !sfx) return false;
+  const buf = samples[sfx[0]];
+  if (!buf) return false;
+  if (voices > 28) return true;               // évite la saturation en plein combat
+  const t = ctx.currentTime;
+  const src = ctx.createBufferSource(); src.buffer = buf;
+  src.playbackRate.value = sfx[1] * (0.96 + Math.random() * 0.08);
+  let node = src;
+  // la distance (et un silencieux) étouffe les aigus
+  const cut = (quiet && sfx[0] !== 'supp22' ? 2200 : 18000) * (1 - 0.8 * dist);
+  if (cut < 17000) { const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = Math.max(500, cut); node.connect(f); node = f; }
+  const g = ctx.createGain(); g.gain.value = vol * 0.95; node.connect(g); node = g;
+  if (pan && ctx.createStereoPanner) { const sp = ctx.createStereoPanner(); sp.pan.value = Math.max(-1, Math.min(1, pan)); node.connect(sp); node = sp; }
+  node.connect(master);
+  voices++; src.onended = () => voices--;
+  src.start(t);
+  return true;
 }
 
 const PROFILES = {

@@ -4,7 +4,7 @@ import { generateMap } from './map.js';
 import { Character, nameTag } from './character.js';
 import { WEAPONS, FIST, RARITIES, NADES, NADE_KEYS, pickupModel, wstats, wscore, rollWeapon, rollNade, nadeMesh } from './weapons.js';
 import { rayVsCharacter, PLAYER_HEIGHT } from './physics.js';
-import { playShot, playBoom, playHiss, playSwing, playStep, sfx } from './audio.js';
+import { playShot, playGun, playBoom, playHiss, playSwing, playStep, sfx } from './audio.js';
 import { clamp, angleLerp, angleDiff, mulberry32 } from './util.js';
 import * as T from './textures.js';
 import { ViewModel } from './viewmodel.js';
@@ -688,7 +688,18 @@ export class Game {
   showShotFx(fromId, m, silent, localStart = null) {
     const e = this.ents.get(fromId);
     if (e && e !== this.me) e.char.recoil = 1;
-    if (!silent) playShot(WEAPONS[m.w]?.sound || 'pistol', (e ? this.volAt(e) : 0.5) * (WEAPONS[m.w]?.quiet ? 0.35 : 1));
+    if (!silent) {
+      const W = WEAPONS[m.w], q = W?.quiet ? (W.sfx?.[0] === 'supp22' ? 0.6 : 0.35) : 1;
+      let vol = e ? this.volAt(e) : 0.5, pan = 0, dist = 0;
+      if (e && e !== this.me) {
+        const cam = this.camera.position, dx = e.x - cam.x, dz = e.z - cam.z, d = Math.hypot(dx, dz);
+        const yaw = this.me.alive ? this.me.yaw : (this.specYaw ?? this.me.yaw);
+        pan = d > 0.5 ? (dx * Math.cos(yaw) - dz * Math.sin(yaw)) / d * 0.75 : 0;
+        dist = Math.min(1, d / 60);
+        vol = Math.max(vol, 0.12 * (1 - d / 120));   // un tir s'entend de loin
+      }
+      if (!playGun(W?.sfx, vol * q * (e === this.me ? 0.8 : 1), pan, W?.quiet, dist)) playShot(W?.sound || 'pistol', vol * q);
+    }
     const s = localStart || new THREE.Vector3(...m.s), en = new THREE.Vector3(...m.e);
     // traçante
     const len = s.distanceTo(en);

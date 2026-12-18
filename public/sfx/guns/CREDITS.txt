@@ -1,0 +1,7 @@
+Sons de tirs : extraits de "The Free Firearm Sound Library" (Ben Jaszczak / Still North Media),
+publiée sous licence CC0 1.0 (domaine public). Enregistrements réels, découpés et convertis en MP3.
+ppq=Walther PPQ, m1911=Colt 1911, sw642=Smith & Wesson 642, bersa=Bersa .380, ruger22=Ruger Mark III,
+supp22=pistolet .22 silencieux, ppsh=PPSh-41, m45=Carl Gustav M45, ak47=AK-47, ar15=AR-15, sks=SKS,
+mossberg=Mossberg 190, nova=Benelli Nova, model12=Winchester Model 12, cd=Charles Daly,
+tikka=Tikka T3, mosin=Mosin-Nagant, savage=Savage 10 .300 BLK, marlin=Marlin 336,
+m1894=Winchester 1894, m1917=Springfield 1917, arisaka=Arisaka.
