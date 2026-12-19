@@ -195,9 +195,16 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
   function wallX(z, xa, xb, openings, negMat, posMat, extSide = 0, leafSide = -1) {
     const z0 = z - WALL_T / 2, z1 = z + WALL_T / 2;
     for (const s of cut(xa, xb, openings)) {
-      const mats = [posMat, posMat, 'wallTop', null, posMat, negMat];
-      if (s.kind === 'solid') addWallBox(s.a, 0, z0, s.b, WALL_H, z1, mats);
-      else if (s.kind === 'door') {
+      // faces de bout seulement aux extrémités du mur : entre deux morceaux, elles se superposaient
+      // et laissaient voir un filet de l'autre couleur au-dessus des portes
+      const mats = [null, null, 'wallTop', null, posMat, negMat];
+      if (s.kind === 'solid') addWallBox(s.a, 0, z0, s.b, WALL_H, z1, [s.b >= xb ? posMat : null, s.a <= xa ? posMat : null, 'wallTop', null, posMat, negMat]);
+      if (s.kind !== 'solid') { // tableaux (côtés) de l'ouverture
+        const ya = s.kind === 'door' ? 0 : 0.95, yb = s.kind === 'door' ? DOOR_H : 2.25;
+        B.box(s.a, ya, z0, s.a, yb, z1, [posMat, null, null, null, null, null]);
+        B.box(s.b, ya, z0, s.b, yb, z1, [null, posMat, null, null, null, null]);
+      }
+      if (s.kind === 'door') {
         addWallBox(s.a, DOOR_H, z0, s.b, WALL_H, z1, mats);
         frameOpening(s.a, s.b, z, 'x', 0, DOOR_H, extSide);
         doorZones.push({ x0: s.a - 0.25, x1: s.b + 0.25, z0: z - 1.4, z1: z + 1.4 });
@@ -219,9 +226,14 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
   function wallZ(x, za, zb, openings, negMat, posMat, extSide = 0, leafSide = -1) {
     const x0 = x - WALL_T / 2, x1 = x + WALL_T / 2;
     for (const s of cut(za, zb, openings)) {
-      const mats = [posMat, negMat, 'wallTop', null, posMat, posMat];
-      if (s.kind === 'solid') addWallBox(x0, 0, s.a, x1, WALL_H, s.b, mats);
-      else if (s.kind === 'door') {
+      const mats = [posMat, negMat, 'wallTop', null, null, null];
+      if (s.kind === 'solid') addWallBox(x0, 0, s.a, x1, WALL_H, s.b, [posMat, negMat, 'wallTop', null, s.b >= zb ? posMat : null, s.a <= za ? posMat : null]);
+      if (s.kind !== 'solid') {
+        const ya = s.kind === 'door' ? 0 : 0.95, yb = s.kind === 'door' ? DOOR_H : 2.25;
+        B.box(x0, ya, s.a, x1, yb, s.a, [null, null, null, null, posMat, null]);
+        B.box(x0, ya, s.b, x1, yb, s.b, [null, null, null, null, null, posMat]);
+      }
+      if (s.kind === 'door') {
         addWallBox(x0, DOOR_H, s.a, x1, WALL_H, s.b, mats);
         frameOpening(s.a, s.b, x, 'z', 0, DOOR_H, extSide);
         doorZones.push({ x0: x - 1.4, x1: x + 1.4, z0: s.a - 0.25, z1: s.b + 0.25 });
@@ -488,7 +500,7 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
         put(P.coffeeTable(1.1, 0.65), cx, cz, 0);
         solid(rc.x0, 0, rc.z0, rc.x1, 0.45, rc.z1, { bullet: false });
         const rug = new THREE.Mesh(new THREE.PlaneGeometry(rc.x1 - rc.x0 + 1.6, rc.z1 - rc.z0 + 1.2).rotateX(-Math.PI / 2), B.buckets.get(r() < 0.5 ? 'rugA' : 'rugB').mat);
-        rug.position.set(cx, 0.047, cz); rug.receiveShadow = true; group.add(rug);
+        rug.position.set(cx, 0.052, cz); rug.receiveShadow = true; group.add(rug);
       });
     },
     lamp(room) {
@@ -785,15 +797,16 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
         if (windowZones.some(q => overlaps(q, rect)) || doorZones.some(q => overlaps(q, rect)) || room.rects.some(q => q.tall && overlaps(q, { x0: rect.x0, x1: rect.x1, z0: rect.z0 - 0.4, z1: rect.z1 + 0.4 }))) continue;
         const zz = side === 0 ? z : z - 0.03;
         B.box(x - 0.04, y - 0.04, zz, x + w + 0.04, y + h + 0.04, zz + 0.03, 'frame');
-        const pz = side === 0 ? zz + 0.031 : zz - 0.001;
-        B.box(x, y, Math.min(pz, pz + 0.001), x + w, y + h, Math.max(pz, pz + 0.001) + 0.001, [null, null, null, null, side === 0 ? 'paintings' + r.int(0, 2) : null, side === 1 ? 'paintings' + r.int(0, 2) : null]);
+        // toile décollée de 6 mm du cadre : à 1 mm elle scintillait de loin sur PC
+        const pz = side === 0 ? zz + 0.036 : zz - 0.006;
+        B.box(x, y, pz, x + w, y + h, pz + 0.001, [null, null, null, null, side === 0 ? 'paintings' + r.int(0, 2) : null, side === 1 ? 'paintings' + r.int(0, 2) : null]);
       } else {
         const z = r.range(room.z0 + 0.5, room.z1 - 0.5 - w), x = side === 2 ? room.x0 + t : room.x1 - t;
         rect = { x0: x - 0.3, x1: x + 0.3, z0: z, z1: z + w };
         if (windowZones.some(q => overlaps(q, rect)) || doorZones.some(q => overlaps(q, rect)) || room.rects.some(q => q.tall && overlaps(q, { x0: rect.x0 - 0.4, x1: rect.x1 + 0.4, z0: rect.z0, z1: rect.z1 }))) continue;
         const xx = side === 2 ? x : x - 0.03;
         B.box(xx, y - 0.04, z - 0.04, xx + 0.03, y + h + 0.04, z + w + 0.04, 'frame');
-        const px = side === 2 ? xx + 0.031 : xx - 0.002;
+        const px = side === 2 ? xx + 0.036 : xx - 0.006;
         B.box(px, y, z, px + 0.001, y + h, z + w, [side === 2 ? 'paintings' + r.int(0, 2) : null, side === 3 ? 'paintings' + r.int(0, 2) : null, null, null, null, null]);
       }
       return;

@@ -126,7 +126,7 @@ export class Game {
     scene.add(this.map.doorGroup);
 
     // flash de bouche (une seule lumière réutilisée)
-    this.flashLight = new THREE.PointLight(0xffb347, 0, 7, 2);
+    this.flashLight = new THREE.PointLight(0xffb347, 0, 4, 2);
     scene.add(this.flashLight);
 
     // zone (mur lumineux)
@@ -975,24 +975,36 @@ export class Game {
       if (idist < 40) playImpact(m.h ? 'f' : m.mt, (1 - idist / 40) ** 1.3 * (silent ? 0.6 : 1), ip, idist / 50);
     }
     const s = localStart || new THREE.Vector3(...m.s), en = new THREE.Vector3(...m.e);
-    // traçante
-    const len = s.distanceTo(en);
+    // traçante (notre tir : elle démarre un peu devant le canon, sinon on voit un bâton planté au milieu de l'écran)
+    const ts = localStart ? s.clone().lerp(en, Math.min(0.5, 1.4 / Math.max(0.01, s.distanceTo(en)))) : s;
+    const len = ts.distanceTo(en);
     const geo = new THREE.CylinderGeometry(0.012, 0.012, len, 4, 1, true);
     geo.translate(0, len / 2, 0); geo.rotateX(Math.PI / 2);
     const tr = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0xffe9a8, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false }));
-    tr.position.copy(s); tr.lookAt(en);
+    tr.position.copy(ts); tr.lookAt(en);
     this.scene.add(tr);
     this.fx.push({ obj: tr, t: 0, life: 0.08, kind: 'fade' });
     // flash
     const fl = new THREE.Sprite(new THREE.SpriteMaterial({ map: T.radialGlow(), color: 0xffc070, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
-    fl.position.copy(s); fl.scale.setScalar((0.5 + Math.random() * 0.25) * (localStart ? 0.3 : 1));
-    this.scene.add(fl);
-    this.fx.push({ obj: fl, t: 0, life: 0.06, kind: 'fade' });
-    this.flashLight.position.copy(s); this.flashLight.intensity = 6; this.flashT = 0.06;
+    const vmMuzzle = localStart && this.vm?.weapon?.userData.muzzle;
+    if (vmMuzzle) {
+      // notre propre tir : petit éclair accroché au bout du canon (et non une boule flottant devant l'écran)
+      const ws = vmMuzzle.getWorldScale(new THREE.Vector3()).x || 1;
+      fl.scale.setScalar((0.07 + Math.random() * 0.03) / ws);
+      fl.material.opacity = 0.75; fl.renderOrder = 10;
+      vmMuzzle.add(fl);
+    } else {
+      fl.position.copy(s); fl.scale.setScalar(0.5 + Math.random() * 0.25);
+      this.scene.add(fl);
+    }
+    this.fx.push({ obj: fl, t: 0, life: localStart ? 0.04 : 0.06, kind: 'fade' });
+    // lueur discrète : seulement pour les tirs des autres (la nôtre éclairait le mur d'en face en blanc)
+    if (!localStart && !silent) { this.flashLight.position.copy(s); this.flashLight.intensity = 1.6; this.flashT = 0.05; }
     // impact
     if (!m.h) {
       const p = new THREE.Sprite(new THREE.SpriteMaterial({ map: T.radialGlow(), color: 0xcfc4b0, transparent: true, depthWrite: false }));
-      p.position.copy(en); p.scale.setScalar(0.25);
+      // un peu devant la surface touchée : collée au mur, elle rayait la texture (scintillement)
+      p.position.copy(en).addScaledVector(en.clone().sub(s).normalize(), -0.12); p.scale.setScalar(0.25);
       this.scene.add(p);
       this.fx.push({ obj: p, t: 0, life: 0.35, kind: 'puff' });
     }
@@ -1357,7 +1369,7 @@ export class Game {
       f.t += dt;
       const k = f.t / f.life;
       if (k >= 1) {
-        this.scene.remove(f.obj);
+        if (f.obj.parent) f.obj.parent.remove(f.obj);
         f.obj.geometry?.dispose?.(); f.obj.material?.dispose?.();
         this.fx.splice(i, 1);
         continue;
