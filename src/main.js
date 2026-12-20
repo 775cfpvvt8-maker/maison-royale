@@ -75,7 +75,7 @@ for (const [id, key, def, fmt, apply] of OPTS) {
 setInterval(() => {
   if (!game.running) return setMusic('menu');
   const z = game.zone;
-  const tense = game.state === 'play' && z && (game.dm ? z.left > 0 && z.left < 60 : (z.shrinking || game.aliveCount() <= 3));
+  const tense = game.state === 'play' && z && (game.zm ? game.zw?.wave > 0 && !(game.zw.breakT > 0) : game.dm ? z.left > 0 && z.left < 60 : (z.shrinking || game.aliveCount() <= 3));
   setMusic(tense ? 'combat' : null);
 }, 500);
 let settingsFrom = 'menu';
@@ -93,6 +93,7 @@ function renderMenu() {
   document.querySelectorAll('#modeSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === settings.mode));
   document.querySelectorAll('#teamSeg button').forEach(b => b.classList.toggle('on', +b.dataset.v === settings.teamSize));
   $('teamSeg').classList.toggle('hidden', settings.mode !== 'teams');
+  $('zombieInfo').classList.toggle('hidden', settings.mode !== 'zombies');
   $('diffField').classList.toggle('off', !settings.bots);
   localStorage.setItem('mr_diff', settings.diff);
   localStorage.setItem('mr_mode', settings.mode);
@@ -226,7 +227,7 @@ function renderLobby(msg, isHost) {
     ul.appendChild(li);
   });
   const mapLabel = MAPS[msg.map]?.label || msg.map;
-  const modeLabel = { br: 'Battle royale', teams: `Équipes de ${msg.teamSize || 2}`, dm: 'Match à mort' }[msg.mode || 'br'];
+  const modeLabel = { br: 'Battle royale', teams: `Équipes de ${msg.teamSize || 2}`, dm: 'Match à mort', zombies: '🧟 Zombies (tous ensemble)' }[msg.mode || 'br'];
   $('lobbyInfo').textContent = `${msg.players.length}/${MAX_PLAYERS} joueurs · ${modeLabel} · ${mapLabel} · ${msg.bots ? msg.bots + ' bots (' + (msg.diff || 'normal') + ')' : 'sans bots'}` + (isHost ? ' (change la carte et les bots dans le menu avant de créer)' : ' · En attente de l\'hôte…' + (joinVia === 'relais' ? ' (connexion par relais)' : ''));
   $('btnStart').classList.toggle('hidden', !isHost);
 }

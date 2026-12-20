@@ -1,5 +1,6 @@
 // Interface en jeu (vie, munitions, minicarte, messages)
 import { WEAPONS, RARITIES, NADES, NADE_KEYS, HEALS, ARMOR_PTS, ATTS, ATT_KEYS } from './weapons.js';
+import { PERKS, PERK_KEYS, POWERUPS, stationInfo, hasPerk } from './zombies.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -21,6 +22,75 @@ export class Hud {
     $('scope').classList.remove('on');
     this.el.classList.remove('scoped');
     this.lastSlots = '';
+    // mode zombies : numéro de manche, points de chacun, atouts
+    const zm = !!game?.zm;
+    $('zHud').classList.toggle('hidden', !zm);
+    document.body.classList.toggle('zmode', zm);
+    $('aliveCount').parentElement.style.display = zm ? 'none' : '';
+    $('zPts').innerHTML = ''; this.zRows = null; this.zLastPts = null; this.zSig = '';
+  }
+  zWavePulse() { const w = $('zWave'); w.classList.remove('pulse'); void w.offsetWidth; w.classList.add('pulse'); }
+  zFlash() {
+    const el = $('zFlash');
+    el.style.transition = 'none'; el.style.opacity = '0.9';
+    requestAnimationFrame(() => { el.style.transition = 'opacity 1.4s'; el.style.opacity = '0'; });
+  }
+  zUpdate(game) {
+    const me = game.me, W = game.zw;
+    const wv = $('zWave');
+    const wt = W.wave > 0 ? String(W.wave) : '';
+    if (wv.textContent !== wt) wv.textContent = wt;
+    wv.classList.toggle('brk', W.breakT > 0);
+    // points : moi d'abord, puis les alliés
+    const allies = [...game.ents.values()].filter(e => !e.isZ).sort((a, b) => (b === me) - (a === me) || (b.pts || 0) - (a.pts || 0));
+    const box = $('zPts');
+    const sig = allies.map(e => e.id).join();
+    if (sig !== this.zSig) {
+      this.zSig = sig; box.innerHTML = ''; this.zRows = {};
+      for (const e of allies) {
+        const d = document.createElement('div');
+        d.style.borderLeftColor = '#' + (e.color >>> 0).toString(16).padStart(6, '0');
+        d.innerHTML = '<span></span><b></b>';
+        d.firstChild.textContent = e === me ? 'Toi' : e.name;
+        box.appendChild(d); this.zRows[e.id] = d;
+      }
+    }
+    for (const e of allies) {
+      const d = this.zRows[e.id]; if (!d) continue;
+      d.className = (e === me ? 'me ' : '') + (!e.alive ? 'dead' : e.down ? 'down' : '');
+      const p = Math.round(e.pts || 0);
+      if (d.lastChild.textContent !== String(p)) d.lastChild.textContent = p;
+      if (e === me) {
+        if (this.zLastPts != null && p > this.zLastPts) {
+          const pop = document.createElement('span'); pop.className = 'pop'; pop.textContent = '+' + (p - this.zLastPts);
+          d.appendChild(pop); setTimeout(() => pop.remove(), 1000);
+        }
+        this.zLastPts = p;
+      }
+    }
+    // atouts
+    const ps = me.perks || '';
+    if (ps !== this.zPerkSig) {
+      this.zPerkSig = ps;
+      $('zPerks').innerHTML = PERK_KEYS.filter(k => hasPerk(me, k)).map(k => `<i title="${PERKS[k].name}" style="border-color:${PERKS[k].css}">${PERKS[k].icon}</i>`).join('');
+    }
+    // bonus en cours
+    const pw = [];
+    if (W.instaT > 0) pw.push(`<span style="color:#ff6b6b">${POWERUPS.insta.icon} ${Math.ceil(W.instaT)}</span>`);
+    if (W.x2T > 0) pw.push(`<span style="color:#ffd34d">×2 ${Math.ceil(W.x2T)}</span>`);
+    const pws = pw.join('');
+    if (pws !== this.zPowSig) { this.zPowSig = pws; $('zPow').innerHTML = pws; }
+    // à terre
+    $('zDown').classList.toggle('hidden', !(me.alive && me.down));
+    if (me.alive && me.down) $('zDownT').textContent = me.revP > 0 ? 'Un allié te réanime…' : (game.zSolo() ? 'Second souffle te relève…' : `Tu succombes dans ${Math.ceil(me.bleedT || 0)} s · un allié peut te réanimer`);
+    // réanimation en cours (moi qui réanime, ou moi qu'on réanime)
+    const tgt = game.myRevive ? game.ents.get(game.myRevive) : (me.down && me.revP > 0 ? me : null);
+    $('zRev').classList.toggle('hidden', !tgt);
+    if (tgt) {
+      $('zRevName').textContent = tgt === me ? 'Réanimation…' : `Réanimation de ${tgt.name}…`;
+      const pr = game.isHost ? 100 * (tgt.revT || 0) / 4 : tgt.revP || 0;
+      $('zRevBar').style.width = Math.min(100, pr) + '%';
+    }
   }
 
   hide() { this.el.classList.add('hidden'); }
@@ -61,10 +131,10 @@ export class Hud {
     this.t = 0.1;
 
     // vie
-    const hp = Math.max(0, Math.round(me.hp));
-    $('hpBar').style.width = hp + '%';
-    $('hpBar').classList.toggle('low', hp < 35);
-    $('hpText').textContent = me.alive ? hp + ' PV' : 'Éliminé';
+    const hp = Math.max(0, Math.round(me.hp)), mhp = me.maxHp || 100;
+    $('hpBar').style.width = Math.min(100, 100 * hp / mhp) + '%';
+    $('hpBar').classList.toggle('low', hp < 0.35 * mhp);
+    $('hpText').textContent = me.down ? 'À TERRE' : me.alive ? hp + ' PV' : game.zm ? 'Mort' : 'Éliminé';
     // gilet pare-balles
     const ar = me.alive ? Math.max(0, Math.round(me.ar || 0)) : 0;
     $('arWrap').classList.toggle('on', ar > 0);
@@ -102,7 +172,8 @@ export class Hud {
       $('tNade').style.background = nc ? `color-mix(in srgb, ${N.css} 55%, transparent)` : '';
     }
 
-    if (game.teamMode) {
+    if (game.zm) { /* compteur de joueurs caché : voir zUpdate */ }
+    else if (game.teamMode) {
       const teams = new Set([...game.ents.values()].filter(e => e.alive).map(e => e.team));
       const mates = [...game.ents.values()].filter(e => e.alive && e.team === me.team).length;
       $('aliveCount').textContent = `${game.aliveCount()} · ${teams.size} équipes · toi+${Math.max(0, mates - (me.alive ? 1 : 0))}`;
@@ -119,18 +190,39 @@ export class Hud {
     const outside = Math.hypot(me.x - z.cx, me.z - z.cz) > z.r;
     const zi = $('zoneInfo');
     const left = Math.ceil(z.left || 0);
-    if (game.dm) {
+    if (game.zm) {
+      const W = game.zw;
+      zi.textContent = game.state === 'countdown' || !W.wave ? '⏳ Préparez-vous…' : W.breakT > 0 ? `☕ Manche ${W.wave + 1} dans ${Math.ceil(W.breakT)} s` : `🧟 ${W.left} zombie${W.left > 1 ? 's' : ''} restant${W.left > 1 ? 's' : ''}`;
+      zi.classList.remove('danger');
+      this.zUpdate(game);
+    } else if (game.dm) {
       const top = [...game.ents.values()].reduce((b, e) => (e.kills || 0) > (b?.kills || 0) ? e : b, null);
       zi.textContent = game.state === 'countdown' ? '⏳ Préparation' : `⏱ ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}${top && top.kills ? ' · 👑 ' + top.name + ' ' + top.kills : ''}`;
       zi.classList.remove('danger');
     } else
     zi.textContent = game.state === 'countdown' ? '⏳ Préparation' : outside && me.alive ? '☠ HORS DE LA ZONE !' : z.shrinking ? `🟣 La zone rétrécit ${left}s` : left > 0 ? `🟣 Zone dans ${left}s` : '🟣 Zone finale';
-    zi.classList.toggle('danger', outside && me.alive);
+    if (!game.zm) zi.classList.toggle('danger', outside && me.alive);
 
     // objet proche
     const it = game.nearItem;
     const hint = $('pickupHint'), tp = $('tPick');
-    if (it && me.alive) {
+    if (game.zm && game.nearDown && me.alive) {
+      const o = game.nearDown, on = game.myRevive === o.id;
+      hint.style.display = game.input.touch ? 'none' : 'block';
+      hint.textContent = on ? `Réanimation de ${o.name}… reste près de lui (E pour arrêter)` : `[E] Réanimer ${o.name}`;
+      tp.textContent = on ? 'RÉANIMATION…' : 'RÉANIMER ' + o.name.toUpperCase();
+      tp.classList.add('show');
+    } else if (it && me.alive && it.kind === 'zst') {
+      const info = stationInfo(it.st, game.zSolo());
+      const own = info.key && me.inv.slots.some(s => s && s.key === info.key);
+      const owned = info.perk && hasPerk(me, info.perk);
+      const cost = own ? info.ammo : info.cost, pts = me.pts || 0;
+      const what = own ? `Munitions ${info.name}` : `${info.icon} ${info.name}${info.desc ? ' (' + info.desc + ')' : ''}`;
+      hint.style.display = game.input.touch ? 'none' : 'block';
+      hint.innerHTML = owned ? `${info.icon} ${info.name} : déjà acheté ✓` : `[E] ${what} — <b style="color:${pts >= cost ? '#9fe3a6' : '#ff8080'}">${cost} pts</b>`;
+      tp.textContent = owned ? 'DÉJÀ ACHETÉ' : `ACHETER ${cost}`;
+      tp.classList.add('show');
+    } else if (it && me.alive) {
       const crate = it.kind === 'crate';
       const label = crate ? "Caisse d'armes" : it.kind === 'att' ? `${ATTS[it.att].icon} ${ATTS[it.att].name} (${ATTS[it.att].desc})` : it.kind === 'weapon' ? `${WEAPONS[it.weapon].name} (${RARITIES[it.rar || 0].name})${it.att ? ' ' + ATT_KEYS.filter(a => it.att[a]).map(a => ATTS[a].icon).join('') : ''}` : HEALS[it.kind] ? HEALS[it.kind].name : it.kind === 'armor' ? `Gilet pare-balles (${RARITIES[it.rar || 0].name}, ${it.ap ?? ARMOR_PTS[it.rar || 0]})` : 'Munitions';
       hint.style.display = game.input.touch ? 'none' : 'block';
@@ -140,11 +232,12 @@ export class Hud {
     } else if (game.nearDoor && me.alive) {
       const dr = game.nearDoor;
       hint.style.display = game.input.touch ? 'none' : 'block';
-      hint.textContent = dr.barr > 0 ? `Porte barricadée 🪵 (${Math.ceil(dr.barr)} PV) : tire ou frappe dessus pour la casser` : dr.open ? '[E] Fermer la porte' : '[E] Ouvrir la porte · [V] Barricader 🪵';
+      const fix = game.zm && dr.barr > 0 && dr.barr < 99;
+      hint.textContent = fix ? `Barricade abîmée 🪵 : [V] Reclouer les planches (+10 pts / planche)` : dr.barr > 0 ? `Porte barricadée 🪵 (${Math.ceil(dr.barr)} PV) : ${game.zm ? 'les zombies doivent arracher les planches' : 'tire ou frappe dessus pour la casser'}` : dr.open ? '[E] Fermer la porte' : `[E] Ouvrir la porte · [V] Barricader 🪵${game.zm ? ' (+points)' : ''}`;
       tp.textContent = dr.barr > 0 ? 'BARRICADÉE 🪵' : dr.open ? 'FERMER LA PORTE' : 'OUVRIR LA PORTE';
       tp.classList.add('show');
     } else { hint.style.display = 'none'; tp.classList.remove('show'); }
-    $('tBarr').classList.toggle('show', !!(game.nearDoor && me.alive && !game.nearDoor.open && !(game.nearDoor.barr > 0)));
+    $('tBarr').classList.toggle('show', !!(game.nearDoor && me.alive && !me.down && !game.nearDoor.open && !(game.nearDoor.barr >= (game.zm ? 99 : 0.001))));
 
     this.drawMinimap(game);
     this.tutoTick(game, dt);
@@ -152,7 +245,7 @@ export class Hud {
 
   // tutoriel de la première partie : conseils pas à pas
   tutoStart(game) {
-    this.tutoI = localStorage.getItem('mr_tuto') ? -1 : 0;
+    this.tutoI = localStorage.getItem('mr_tuto') || game.zm ? -1 : 0;
     this.tutoT = 0;
     const box = $('tuto');
     box.classList.toggle('hidden', this.tutoI < 0);
@@ -211,8 +304,24 @@ export class Hud {
       const [cx, cz] = this.w2m(it.x, it.z);
       ctx.fillRect(cx - 2.5, cz - 2.5, 5, 5); ctx.strokeRect(cx - 2.5, cz - 2.5, 5, 5);
     }
-    // coéquipiers
+    // zombies : stations, alliés, zombies proches (radar)
     const me = game.me;
+    if (game.zm) {
+      for (const it of game.items.values()) {
+        if (it.kind !== 'zst') continue;
+        const [cx, cz] = this.w2m(it.x, it.z), info = stationInfo(it.st);
+        ctx.fillStyle = info.css; ctx.fillRect(cx - 2.5, cz - 2.5, 5, 5); ctx.strokeStyle = '#000'; ctx.strokeRect(cx - 2.5, cz - 2.5, 5, 5);
+      }
+      const blink = (performance.now() / 300 | 0) % 2;
+      for (const e of game.ents.values()) {
+        if (e === me || !e.alive) continue;
+        if (e.isZ) { if ((e.x - me.x) ** 2 + (e.z - me.z) ** 2 > 28 * 28 || e.riseT > 0.6) continue; }
+        const [ex, ez] = this.w2m(e.x, e.z);
+        ctx.beginPath(); ctx.arc(ex, ez, e.isZ ? 2.2 : 3.5, 0, Math.PI * 2);
+        ctx.fillStyle = e.isZ ? '#ff3b3b' : e.down ? (blink ? '#ff6b6b' : '#fff') : '#4dc3ff'; ctx.fill();
+        if (!e.isZ) { ctx.strokeStyle = '#000'; ctx.stroke(); }
+      }
+    }
     if (game.teamMode) for (const e of game.ents.values()) {
       if (e === me || !e.alive || e.team !== me.team) continue;
       const [ex, ez] = this.w2m(e.x, e.z);

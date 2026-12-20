@@ -198,3 +198,42 @@ body.touch #nadeBox { display: none; }
 .guide-links { text-align: center; font-size: 13px; margin: 6px 0 2px; opacity: .75; }
 .guide-links a { color: #9fd8ff; text-decoration: none; white-space: nowrap; }
 .guide-links a:hover { text-decoration: underline; }
+
+/* ---------- mode zombies ---------- */
+#modeSeg { grid-template-columns: repeat(2, 1fr); }
+#zombieInfo { margin: 6px 0 0; font-size: .82em; opacity: .85; }
+#zHud.hidden { display: none; }
+#zWave { position: absolute; top: max(8px, env(safe-area-inset-top)); left: max(14px, env(safe-area-inset-left)); font: 900 64px/1 Georgia, 'Times New Roman', serif; color: #b10c0c;
+  text-shadow: 0 0 10px rgba(255,0,0,.45), 0 3px 0 #300, 0 0 2px #000; letter-spacing: 2px; transition: transform .3s; pointer-events: none; }
+#zWave.pulse { animation: zPulse 1.6s ease-out; }
+#zWave.brk { opacity: .55; }
+@keyframes zPulse { 0% { transform: scale(2.2); color: #fff; } 40% { transform: scale(1.2); } 100% { transform: scale(1); } }
+#zPts { position: absolute; left: max(14px, env(safe-area-inset-left)); top: 84px; display: flex; flex-direction: column; gap: 3px; min-width: 150px; pointer-events: none; }
+#zPts div { position: relative; display: flex; justify-content: space-between; gap: 12px; background: rgba(0,0,0,.5); border-left: 4px solid #888; padding: 3px 10px; border-radius: 4px; font-size: .85em; }
+#zPts div.me { background: rgba(0,0,0,.7); font-size: 1em; }
+#zPts div.down { color: #ff6b6b; }
+#zPts div.dead { opacity: .45; text-decoration: line-through; }
+#zPts b { color: #ffd34d; font-variant-numeric: tabular-nums; }
+#zPts .pop { position: absolute; right: -6px; top: 0; transform: translateX(100%); color: #ffe27a; font-weight: 800; animation: zPop 1s ease-out forwards; }
+@keyframes zPop { 0% { opacity: 1; transform: translate(100%, 0); } 100% { opacity: 0; transform: translate(150%, -18px); } }
+#zPerks { position: absolute; left: 50%; bottom: 96px; transform: translateX(-50%); display: flex; gap: 6px; pointer-events: none; }
+#zPerks i { font-style: normal; width: 34px; height: 34px; display: grid; place-items: center; border-radius: 8px; font-size: 18px; background: rgba(0,0,0,.55); border: 2px solid; }
+#zPow { position: absolute; left: 50%; top: 52px; transform: translateX(-50%); display: flex; gap: 8px; pointer-events: none; }
+#zPow span { background: rgba(0,0,0,.6); padding: 4px 10px; border-radius: 14px; font-weight: 800; animation: zBlink 1s infinite alternate; }
+@keyframes zBlink { from { opacity: 1; } to { opacity: .6; } }
+#zDown { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; pointer-events: none;
+  background: radial-gradient(ellipse at center, transparent 35%, rgba(150,0,0,.55) 100%); }
+#zDown.hidden { display: none; }
+#zDown b { font-size: 2.2em; color: #ff4d4d; text-shadow: 0 2px 8px #000; letter-spacing: 3px; margin-top: 18vh; }
+#zDown span { font-weight: 700; text-shadow: 0 2px 6px #000; }
+#zRev { position: absolute; left: 50%; top: 60%; transform: translateX(-50%); text-align: center; pointer-events: none; font-weight: 700; text-shadow: 0 2px 6px #000; }
+#zRev.hidden { display: none; }
+.zbar { width: 240px; height: 10px; margin-top: 6px; background: rgba(0,0,0,.6); border-radius: 6px; overflow: hidden; border: 1px solid rgba(255,255,255,.3); }
+.zbar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #4dc3ff, #9fe8ff); }
+#zFlash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
+body.touch #zWave { font-size: 42px; top: 6px; }
+body.touch #zPts { top: 116px; left: auto; right: max(10px, env(safe-area-inset-right)); min-width: 110px; font-size: .75em; }
+body.touch #zPts .pop { right: auto; left: -6px; transform: translateX(-100%); animation-name: zPopL; }
+@keyframes zPopL { 0% { opacity: 1; transform: translate(-100%, 0); } 100% { opacity: 0; transform: translate(-150%, -18px); } }
+body.touch #zPerks { bottom: 74px; }
+body.touch #zPerks i { width: 26px; height: 26px; font-size: 14px; }

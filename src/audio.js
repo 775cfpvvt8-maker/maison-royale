@@ -255,3 +255,61 @@ export const sfx = {
     playShot('punch', 0.5 * v); setTimeout(() => playBeep(240, 0.09, 0.18 * v, 'square'), 40); setTimeout(() => playBeep(360, 0.07, 0.12 * v, 'triangle'), 140);
   },
 };
+
+// ---- mode zombies (sons synthétisés)
+// gémissement rauque : voix grave en dents de scie, deux formants, souffle et gargouillis
+export function playGroan(vol = 1, pan = 0, pitch = 1, dur = 1.1) {
+  if (!ctx || vol < 0.02) return;
+  const t = ctx.currentTime;
+  const f0 = (68 + Math.random() * 38) * pitch;
+  const o = ctx.createOscillator(); o.type = 'sawtooth';
+  o.frequency.setValueAtTime(f0 * 1.18, t); o.frequency.linearRampToValueAtTime(f0, t + dur * 0.35); o.frequency.linearRampToValueAtTime(f0 * 0.78, t + dur);
+  const lfo = ctx.createOscillator(); lfo.frequency.value = 5 + Math.random() * 6;
+  const lg = ctx.createGain(); lg.gain.value = f0 * 0.07; lfo.connect(lg); lg.connect(o.frequency);
+  const f1 = ctx.createBiquadFilter(); f1.type = 'bandpass'; f1.frequency.value = 420 + Math.random() * 180; f1.Q.value = 4;
+  const f2 = ctx.createBiquadFilter(); f2.type = 'bandpass'; f2.frequency.value = 850 + Math.random() * 350; f2.Q.value = 6;
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.7 * vol, t + 0.12);
+  g.gain.setValueAtTime(0.7 * vol, t + dur * 0.55); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(f1); o.connect(f2); f1.connect(g); f2.connect(g);
+  const n = ctx.createBufferSource(); n.buffer = noiseBuf;
+  const nf = ctx.createBiquadFilter(); nf.type = 'bandpass'; nf.frequency.value = 650; nf.Q.value = 1.1;
+  const ng = ctx.createGain(); ng.gain.setValueAtTime(0.0001, t); ng.gain.exponentialRampToValueAtTime(0.3 * vol, t + 0.1); ng.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  n.connect(nf); nf.connect(ng);
+  const out = ctx.createGain(); out.gain.value = 0.65;
+  const am = ctx.createOscillator(); am.frequency.value = 8 + Math.random() * 9;
+  const amg = ctx.createGain(); amg.gain.value = 0.35; am.connect(amg); amg.connect(out.gain);
+  g.connect(out); ng.connect(out);
+  let node = out;
+  if (pan && ctx.createStereoPanner) { const sp = ctx.createStereoPanner(); sp.pan.value = Math.max(-1, Math.min(1, pan)); node.connect(sp); node = sp; }
+  node.connect(master);
+  for (const s of [o, lfo, am]) { s.start(t); s.stop(t + dur + 0.05); }
+  n.start(t, Math.random() * 0.5, dur + 0.05);
+}
+// petites mélodies : début / fin de manche, achat, bonus
+export function playJingle(kind, vol = 1, pan = 0) {
+  if (!ctx || vol < 0.02) return;
+  const t0 = ctx.currentTime;
+  const out = ctx.createGain(); out.gain.value = vol;
+  let node = out;
+  if (pan && ctx.createStereoPanner) { const sp = ctx.createStereoPanner(); sp.pan.value = Math.max(-1, Math.min(1, pan)); node.connect(sp); node = sp; }
+  node.connect(master);
+  const tone = (f, at, dur, type = 'triangle', v = 0.25) => {
+    const o = ctx.createOscillator(); o.type = type; o.frequency.value = f;
+    const g = ctx.createGain(); const t = t0 + at;
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(v, t + 0.03); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    o.connect(g); g.connect(out); o.start(t); o.stop(t + dur + 0.05);
+  };
+  if (kind === 'start') {        // grave et inquiétant
+    tone(55, 0, 2.6, 'sawtooth', 0.12); tone(82.4, 0, 2.6, 'sine', 0.2);
+    [220, 207.7, 196, 164.8].forEach((f, i) => tone(f, i * 0.42, 0.9, 'triangle', 0.2));
+    tone(110, 1.7, 1.4, 'square', 0.06);
+  } else if (kind === 'end') {   // soulagement
+    [196, 246.9, 293.7, 392].forEach((f, i) => tone(f, i * 0.2, 1.1, 'triangle', 0.18));
+    tone(98, 0, 1.6, 'sine', 0.18);
+  } else if (kind === 'buy') {   // tiroir-caisse
+    tone(1318, 0, 0.12, 'square', 0.1); tone(1760, 0.07, 0.4, 'triangle', 0.2); tone(2637, 0.1, 0.5, 'sine', 0.1);
+  } else if (kind === 'pow') {   // bonus
+    [523, 659, 784, 1047, 784, 1047].forEach((f, i) => tone(f, i * 0.07, 0.25, 'triangle', 0.18));
+  }
+}

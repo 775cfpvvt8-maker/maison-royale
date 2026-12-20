@@ -16,6 +16,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { ZombieChar, ZombieMixin, stationModel, powerupModel, hasPerk } from './zombies.js';
 
 // Difficulté des bots : temps de réaction, erreur de visée (départ / minimum / progrès par seconde), dégâts sur les humains
 export const BOT_DIFF = {
@@ -79,6 +80,7 @@ export class Game {
     this.gameMode = opts.game || 'br';
     this.teamMode = this.gameMode === 'teams';
     this.dm = this.gameMode === 'dm';
+    this.zm = this.gameMode === 'zombies';  // zombies : tout le monde ensemble contre des manches de zombies
     this.teamSize = clamp(opts.teamSize || 2, 2, 3);
     this.dmLeft = DM_TIME;
     this.rng = mulberry32(opts.seed ^ 0x9e3779b9);
@@ -166,7 +168,9 @@ export class Game {
     // --- entités
     this.ents = new Map();
     this.playersList = opts.players;
+    const zsp = this.zm ? this.zSpawnSpots(opts.players.length) : null;
     opts.players.forEach((p, i) => {
+      if (zsp) { this.addEntity({ ...p, x: zsp[i].x, z: zsp[i].z }); return; }
       if (this.teamMode) {
         // équipes : les coéquipiers apparaissent ensemble
         const team = Math.floor(i / this.teamSize), k = i % this.teamSize;
@@ -177,9 +181,10 @@ export class Game {
       const sp = this.map.spawns[i % this.map.spawns.length];
       this.addEntity({ ...p, x: sp.x + (i >= this.map.spawns.length ? 0.6 : 0), z: sp.z });
     });
-    if (this.dm) { this.zone.r = this.zone.startR = this.zone.from.r = 1e4; this.zone.phases = []; }
+    if (this.dm || this.zm) { this.zone.r = this.zone.startR = this.zone.from.r = 1e4; this.zone.phases = []; }
     this.me = this.ents.get(this.myId);
     this.me.yaw = Math.atan2(this.me.x, this.me.z); // regarde vers la maison
+    if (this.zm) this.zInit();
     this.spectate = null;
     // vue à la première personne
     if (this.vm) { this.camera.remove(this.vm.root); this.vm.dispose(); }
@@ -248,17 +253,17 @@ export class Game {
 
   // ---------------------------------------------------------------- entités
   addEntity(p) {
-    const char = new Character(p.color, (p.id.length * 0.137 + p.name.charCodeAt(1 % p.name.length) * 0.0731) % 1, p.hat ?? -1);
+    const char = p.isZ ? new ZombieChar(p.variant || 0) : new Character(p.color, (p.id.length * 0.137 + p.name.charCodeAt(1 % p.name.length) * 0.0731) % 1, p.hat ?? -1);
     this.scene.add(char.root);
     const e = {
       id: p.id, name: String(p.name).replace(/[<>&"']/g, ''), color: p.color, isBot: !!p.isBot,
       x: p.x, y: 0, z: p.z, vy: 0, yaw: Math.random() * Math.PI * 2, pitch: 0,
-      team: p.team ?? null,
+      team: p.team ?? null, isZ: !!p.isZ, variant: p.variant || 0,
       hp: 100, alive: true, crouch: false, onGround: true, speed: 0, moveAngle: 0, weapon: null, kills: 0,
       char, tx: p.x, ty: 0, tz: p.z, tyaw: 0,
       inv: { slots: [null, null], cur: 0, reloadT: 0, fireCd: 0, nades: { frag: 0, impact: 0, smoke: 0 }, nadeSel: 'frag', nadeCd: 0 },
     };
-    if (p.id !== this.myId) {
+    if (p.id !== this.myId && !p.isZ) {
       const mate = this.teamMode && e.team === this.myTeam();
       e.tag = nameTag((mate ? '🤝 ' : '') + p.name, this.teamMode ? TEAM_COLORS[e.team % TEAM_COLORS.length] : p.color);
       // coéquipier : son nom se voit à travers les murs
@@ -279,17 +284,18 @@ export class Game {
 
   // adversaire ? (en mode équipes, les coéquipiers ne sont pas des cibles)
   myTeam() { const i = this.playersList?.findIndex(p => p.id === this.myId) ?? -1; return this.teamMode && i >= 0 ? Math.floor(i / this.teamSize) : null; }
-  isFoe(a, b) { return a !== b && !(this.teamMode && a.team != null && a.team === b.team); }
+  isFoe(a, b) { return a !== b && (this.zm ? !!a.isZ !== !!b.isZ : !(this.teamMode && a.team != null && a.team === b.team)); }
 
   aliveCount() { let n = 0; for (const e of this.ents.values()) if (e.alive) n++; return n; }
 
   // ---------------------------------------------------------------- objets
   addItem(it) {
-    const mesh = pickupModel(it);
+    const mesh = it.kind === 'zst' ? stationModel(it.st, this.opts.players.length <= 1) : it.kind === 'zpow' ? powerupModel(it.pow) : pickupModel(it);
     mesh.position.set(it.x, 0.02, it.z);
-    if (it.kind === 'crate') mesh.position.y = 0;
+    if (it.kind === 'crate' || it.kind === 'zst') mesh.position.y = 0;
+    if (it.kind === 'zst') mesh.rotation.y = it.rot || 0;
     this.scene.add(mesh);
-    const rec = { ...it, mesh };
+    const rec = { ...it, mesh, born: performance.now() };
     // point d'accès devant la caisse (pour les bots)
     if (it.kind === 'crate') { rec.ax = it.x + (it.fx || 0) * 0.85; rec.az = it.z + (it.fz || 0) * 0.85; }
     this.items.set(it.id, rec);
@@ -311,7 +317,7 @@ export class Game {
   spawnItem(data) { // hôte uniquement
     const it = { id: this.nextItemId++, ...data };
     this.addItem(it);
-    this.broadcast({ t: 'item', it: { id: it.id, kind: it.kind, weapon: it.weapon, rar: it.rar, nade: it.nade, n: it.n, mag: it.mag, reserve: it.reserve, ap: it.ap, att: it.att, x: it.x, z: it.z } });
+    this.broadcast({ t: 'item', it: { id: it.id, kind: it.kind, weapon: it.weapon, rar: it.rar, nade: it.nade, n: it.n, mag: it.mag, reserve: it.reserve, ap: it.ap, att: it.att, pow: it.pow, x: it.x, z: it.z } });
   }
 
   nearestItem(e, maxD = 1.7) {
@@ -338,6 +344,8 @@ export class Game {
     const e = this.ents.get(entId), it = this.items.get(itemId);
     if (!e || !it || !e.alive) return;
     if ((it.x - e.x) ** 2 + (it.z - e.z) ** 2 > 3.5 * 3.5) return;
+    if (it.kind === 'zst') return this.zBuy(e, it);
+    if (it.kind === 'zpow') return this.zTakePow(e, it);
     const H = HEALS[it.kind];
     if (H) { if (H.over) { e.healT = H.over; e.healRate = H.hp / H.over; } else e.hp = Math.min(100, e.hp + H.hp); }
     if (it.kind === 'armor') e.ar = Math.max(e.ar || 0, it.ap ?? ARMOR_PTS[it.rar || 0]);
@@ -373,7 +381,9 @@ export class Game {
       const rar = d.rar || 0, w = wstats(d.weapon, rar);
       const att = d.att && typeof d.att === 'object' ? { ...d.att } : undefined;
       const slot = { key: d.weapon, rar, mag: d.mag ?? w.mag, reserve: d.reserve ?? w.reserve, att };
-      let idx = inv.slots.findIndex(s => !s);
+      let idx = this.zm ? inv.slots.findIndex(s => s && s.key === d.weapon) : -1;
+      if (idx < 0) idx = inv.slots.findIndex(s => !s);
+      if (idx < 0 && this.zm) idx = e.isBot ? (wscore(inv.slots[0].key, inv.slots[0].rar) <= wscore(inv.slots[1].key, inv.slots[1].rar) ? 0 : 1) : inv.cur;
       if (idx < 0) {
         idx = inv.cur;
         // un bot remplace son arme la plus faible
@@ -414,6 +424,22 @@ export class Game {
     } else if (d.kind === 'crate') {
       if (e === this.me) this.hud.toast('Caisse ouverte : 2 armes !');
       return;
+    } else if (d.kind === 'zammo' || d.kind === 'zmax' || d.kind === 'zup') {
+      // zombies : munitions d'une arme au mur, munitions max, arme forgée
+      let n = 0;
+      const up = d.kind === 'zup' ? (inv.slots[inv.cur]?.key === d.key ? inv.cur : inv.slots.findIndex(x => x && x.key === d.key)) : -1;
+      inv.slots.forEach((s, i) => {
+        if (!s || WEAPONS[s.key].melee) return;
+        if (d.kind === 'zammo' && s.key !== d.key) return;
+        if (d.kind === 'zup') { if (i !== up) return; s.rar = 3; s.pap = 1; }
+        const w = wstats(s.key, s.rar, s.att);
+        s.mag = w.mag; s.reserve = w.reserve * (s.pap ? 2 : 1); n++;
+      });
+      if (e === this.me && n) {
+        if (d.kind === 'zup') { sfx.rare(3); this.hud.toast(`⚒️ <b style="color:${RARITIES[3].css}">${WEAPONS[d.key].name} ★</b> forgée : Mythique, +60 % de dégâts !`); this.hud.lastSlots = null; }
+        else { sfx.ammo(); this.hud.toast(d.kind === 'zmax' ? '🎒 Munitions au maximum !' : 'Munitions rechargées'); }
+      }
+      if (d.kind !== 'zup') return;
     } else if (d.kind === 'att') {
       const i = this.attSlot(e, d.att);
       if (i < 0) return;
@@ -458,6 +484,7 @@ export class Game {
           if (!e.alive) break;
           e.tx = m.x; e.ty = m.y; e.tz = m.z; e.tyaw = m.yaw; e.pitch = m.pitch; e.crouch = m.c; e.weapon = m.w; e.wr = m.wr || 0;
           e.speed = m.s; e.moveAngle = m.ma; e.onGround = m.g; e.invKeys = m.inv; e.nadesR = m.nd;
+          if (this.zm) { e.rv = typeof m.rv === 'string' ? m.rv : null; e.wpap = !!m.wp; if (e.down) e.crouch = true; }
           e.char.setWeapon(m.w, e.wr);
           break;
         case 'hit': this.applyDamage(from, m.target, m.dmg, m.head, m.w); break;
@@ -471,6 +498,7 @@ export class Game {
         case 'rl': if (WEAPONS[m.k]) { this.remoteReload(e, m.k, m.r); this.broadcast({ t: 'rl', id: from, k: m.k, r: m.r }); } break;
       }
     } else {
+      if (this.zm && this.zOnNet(m)) return;
       switch (m.t) {
         case 'snap': this.applySnap(m); break;
         case 'fx': if (m.from !== this.myId) this.showShotFx(m.from, m); break;
@@ -482,7 +510,7 @@ export class Game {
         case 'kill': this.onKill(m); break;
         case 'dmg': if (m.target === this.myId) this.onHurt(m); break;
         case 'leave': this.removeEntity(m.id); break;
-        case 'end': this.endGame(m.winner, m.team ?? null); break;
+        case 'end': if (this.zm && m.zw) this.zw.wave = m.zw; this.endGame(m.winner, m.team ?? null); break;
         case 'respawn': this.applyRespawn(m); break;
         case 'go': this.state = 'play'; this.countdown = 0; break;
         case 'rl': if (m.id !== this.myId && WEAPONS[m.k]) this.remoteReload(this.ents.get(m.id), m.k, m.r); break;
@@ -499,13 +527,27 @@ export class Game {
   }
 
   applySnap(m) {
+    const seen = this.zm ? new Set() : null;
     for (const s of m.e) {
       const [id, x, y, z, yaw, pitch, hp, alive, crouch, w, speed, ma, kills, og] = s;
-      const e = this.ents.get(id);
+      let e = this.ents.get(id);
+      // zombies : créés à la volée quand ils apparaissent dans l'état envoyé par l'hôte
+      if (!e && this.zm && s[18] > 0 && alive) {
+        e = this.addEntity({ id, name: 'Zombie', color: 0x55603f, isBot: true, isZ: true, variant: s[18] - 1, x, z });
+        e.riseT = s[20] / 100 * 1.3; e.yaw = e.tyaw = yaw;
+      }
       if (!e) continue;
-      e.kills = kills;
+      if (seen) {
+        seen.add(id);
+        if (e.isZ) { if (kills !== e.atkN && e.atkN !== undefined) { e.char.recoil = 1; this.zSwipeFx(e); } e.atkN = kills; }
+        else { e.down = !!s[16]; e.perks = s[19] || ''; e.maxHp = e.perks.includes('cu') ? 250 : 100; e.revP = s[20] || 0; e.bleedT = s[21] || 0;
+          if (e === this.me && s[17] > (e.pts ?? s[17])) this.zStats.earned += s[17] - e.pts;
+          e.pts = s[17]; }
+      }
+      if (!e.isZ) e.kills = kills;
       e.ar = s[15] || 0;
       if (id === this.myId) {
+        if (this.zm) { if (e.down && !e.wasDown) { e.crouch = true; this.myRevive = null; } if (!e.down && e.wasDown) e.crouch = false; e.wasDown = e.down; }
         if (hp < e.hp - 0.5) { /* les dégâts sont signalés par 'dmg' */ }
         if (hp > e.hp + 1 && e.alive) { /* soin */ }
         e.hp = hp;
@@ -517,6 +559,10 @@ export class Game {
       const wr = s[14] || 0;
       if (w !== e.weapon || wr !== e.wr) { e.weapon = w; e.wr = wr; e.char.setWeapon(w, wr); }
     }
+    if (seen) {
+      for (const e of [...this.ents.values()]) if (e.isZ && !seen.has(e.id)) this.removeEntity(e.id);
+      if (m.zw) Object.assign(this.zw, { wave: m.zw[0], left: m.zw[1], instaT: m.zw[2], x2T: m.zw[3], breakT: m.zw[4] });
+    }
     const z = m.z;
     Object.assign(this.zone, { cx: z[0], cz: z[1], r: z[2], left: z[3], shrinking: !!z[4], phase: z[5] });
     if (this.state === 'countdown' && m.st === 'play') this.state = 'play';
@@ -524,13 +570,19 @@ export class Game {
 
   makeSnap() {
     const e = [];
-    for (const x of this.ents.values()) e.push([x.id, +x.x.toFixed(2), +x.y.toFixed(2), +x.z.toFixed(2), +x.yaw.toFixed(3), +x.pitch.toFixed(3), Math.round(x.hp), x.alive, x.crouch, x.weapon, +x.speed.toFixed(1), +x.moveAngle.toFixed(2), x.kills, x.onGround, x.wr || 0, Math.round(x.ar || 0)]);
-    const z = this.zone;
-    return { t: 'snap', e, z: [+z.cx.toFixed(2), +z.cz.toFixed(2), +z.r.toFixed(2), Math.ceil(z.left || 0), z.shrinking ? 1 : 0, z.phase], st: this.state };
+    for (const x of this.ents.values()) {
+      const r = [x.id, +x.x.toFixed(2), +x.y.toFixed(2), +x.z.toFixed(2), +x.yaw.toFixed(3), +x.pitch.toFixed(3), Math.round(x.hp), x.alive, x.crouch, x.weapon, +x.speed.toFixed(1), +x.moveAngle.toFixed(2), x.isZ ? x.atkN || 0 : x.kills, x.onGround, x.wr || 0, Math.round(x.ar || 0)];
+      // zombies : à terre, points, type de zombie, atouts, réanimation (%) ou sortie de terre, secondes avant de succomber
+      if (this.zm) r.push(x.down ? 1 : 0, Math.round(x.pts || 0), x.isZ ? (x.variant || 0) + 1 : 0, x.perks || '', x.isZ ? Math.round(Math.max(0, x.riseT || 0) / 1.3 * 100) : Math.round(100 * (x.revT || 0) / 4), Math.ceil(x.selfRev > 0 ? 0 : x.bleedT || 0));
+      e.push(r);
+    }
+    const z = this.zone, W = this.zw;
+    return { t: 'snap', e, z: [+z.cx.toFixed(2), +z.cz.toFixed(2), +z.r.toFixed(2), Math.ceil(z.left || 0), z.shrinking ? 1 : 0, z.phase], st: this.state, ...(W && this.zm ? { zw: [W.wave, W.left, Math.ceil(W.instaT), Math.ceil(W.x2T), Math.ceil(W.breakT)] } : {}) };
   }
 
   // ---------------------------------------------------------------- dégâts
   applyDamage(attackerId, targetId, dmg, head, weaponKey) { // hôte
+    if (this.zm) return this.zApplyDamage(attackerId, targetId, dmg, head, weaponKey);
     const t = this.ents.get(targetId), a = this.ents.get(attackerId);
     if (!t || !t.alive || this.state !== 'play') return;
     if (a && !a.alive && attackerId !== targetId && !NADES[weaponKey]) return;
@@ -582,6 +634,20 @@ export class Game {
 
   onKill(m) {
     const k = this.ents.get(m.killer), v = this.ents.get(m.victim);
+    if (this.zm) {
+      if (v) { v.alive = false; v.hp = 0; v.down = false; }
+      if (v && !this.skipRender) { const [pan, d] = this.panAt(v.x, v.z); if (d < 30) sfx.fall((v.isZ ? 0.6 : 1) * (1 - d / 30), pan, d / 40); }
+      if (v?.isZ) { if (m.killer === this.myId) this.kills++; return; }
+      this.hud.feed(`<span style="color:#ff6b6b">💀 ${v?.name || '?'} a succombé</span>`);
+      if (v === this.me) {
+        this.stats.tEnd = 0;
+        this.me.inv.slots = [null, null];
+        this.syncWeaponVisual(this.me);
+        this.spectate = null; this.myRevive = null;
+        this.hud.centerMsg('Tu as succombé… Tu reviendras à la prochaine manche si tes alliés tiennent bon', 4000);
+      }
+      return;
+    }
     const wn = m.w ? (WEAPONS[m.w]?.name || NADES[m.w]?.name || 'poings') : 'la zone';
     if (v) { v.alive = false; v.hp = 0; }
     if (m.killer === m.victim || !k) this.hud.feed(`💀 ${v?.name || '?'} a été éliminé par ${m.w === 'zone' ? 'la zone' : wn}`);
@@ -610,7 +676,7 @@ export class Game {
   }
 
   checkEnd() { // hôte
-    if (this.state !== 'play' || this.ents.size < 2 || this.dm) return;
+    if (this.state !== 'play' || this.ents.size < 2 || this.dm || this.zm) return;
     const alive = [...this.ents.values()].filter(e => e.alive);
     if (this.teamMode) {
       const teams = new Set(alive.map(e => e.team));
@@ -638,6 +704,13 @@ export class Game {
       const tn = team != null ? 'L\'équipe ' + TEAM_NAMES[team % TEAM_NAMES.length] : 'Personne';
       title = win ? '🏆 VICTOIRE D\'ÉQUIPE !' : 'Fin de la partie';
       text = win ? 'Ton équipe est la dernière en vie !' : `${tn} gagne la partie.`;
+    } else if (this.zm) {
+      win = false;
+      const w = this.zw.wave, best = +(localStorage.getItem('mr_zbest') || 0);
+      if (w > best) localStorage.setItem('mr_zbest', w);
+      title = '🧟 PARTIE TERMINÉE';
+      text = `${this.zSolo() ? 'Tu as' : 'Vous avez'} tenu jusqu'à la manche ${w}.${w > best && best ? ' Nouveau record !' : best ? ` Record : manche ${Math.max(best, w)}.` : ''} Zombies tués : ${this.kills}.`;
+      this.hud.centerMsg('🧟 PARTIE TERMINÉE 🧟', 4000);
     } else if (this.dm) {
       // classement aux éliminations
       const kk = (e) => e === this.me ? Math.max(this.kills, e.kills || 0) : (e.kills || 0);
@@ -678,6 +751,7 @@ export class Game {
     const e = this.ents.get(m.id);
     if (!e) return;
     Object.assign(e, { alive: true, hp: 100, ar: 0, healT: 0, respawnT: 0, spawnProt: 1.5, x: m.x, z: m.z, y: 0, tx: m.x, tz: m.z, ty: 0, vy: 0 });
+    if (this.zm) Object.assign(e, { down: false, crouch: false, perks: '', maxHp: 100, revT: 0, selfRev: 0, wasDown: false });
     if (e.isBot) Object.assign(e.brain, { target: null, path: null, goal: null, lastSeen: null, reactT: 0.5 });
     if (e === this.me || (this.isHost && e.isBot)) {
       const w = wstats(m.w[0], m.w[1]);
@@ -685,7 +759,7 @@ export class Game {
       e.inv.cur = 0; e.inv.reloadT = 0; e.inv.fireCd = 0.3;
       this.syncWeaponVisual(e);
     }
-    if (e === this.me) { this.spectate = null; this.hud.centerMsg('De retour au combat !', 1200); }
+    if (e === this.me) { this.spectate = null; this.hud.centerMsg(this.zm ? 'De retour ! Rejoins tes alliés' : 'De retour au combat !', 1500); }
   }
 
   // ---------------------------------------------------------------- tir
@@ -701,7 +775,9 @@ export class Game {
       inv.fireCd = 0.3;
       return false;
     }
-    inv.fireCd = w.rate;
+    // zombies : atout Double détente (cadence + dégâts) et arme forgée (+60 %)
+    const zk = this.zm ? (hasPerk(e, 'rafale') ? 1.35 : 1) * (slot?.pap ? 1.6 : 1) : 1;
+    inv.fireCd = w.rate * (this.zm && hasPerk(e, 'rafale') ? 0.75 : 1);
     if (slot) slot.mag--;
     if (e === this.me) { this.shotN++; if (!w.melee) this.stats.shots++; }
     if (w.cycle && slot.mag > 0) e.cycleT = Math.min(0.32, w.rate * 0.3);
@@ -714,13 +790,13 @@ export class Game {
       const sv = isMe ? 0.75 : this.volAt(e) * 0.8;
       if (!playFx(w.swing, sv * (slot ? 1 : 0.6))) slot ? playSwing(sv) : playShot('punch', sv);
       for (const t of this.ents.values()) {
-        if (t === e || !t.alive) continue;
+        if (t === e || !t.alive || !this.isFoe(e, t)) continue;
         const dx = t.x - e.x, dz = t.z - e.z, d = Math.hypot(dx, dz);
         if (d > w.range) continue;
         const fx = -Math.sin(e.yaw), fz = -Math.cos(e.yaw);
         if ((dx * fx + dz * fz) / (d || 1) < 0.5) continue;
         if (!playFx(w.hitSfx, isMe ? 0.9 : this.volAt(e))) playShot('punch', this.volAt(e));
-        this.dealHit(e, t, w.dmg, false, slot ? slot.key : null);
+        this.dealHit(e, t, w.dmg * zk, false, slot ? slot.key : null);
         break;
       }
       return true;
@@ -738,7 +814,7 @@ export class Game {
       const wr = this.map.phys.raycast(origin.x, origin.y, origin.z, d.x, d.y, d.z, w.range);
       let bestT = wr.dist, hitEnt = null, head = false;
       for (const t of this.ents.values()) {
-        if (t === e || !t.alive) continue;
+        if (t === e || !t.alive || (this.zm && !this.isFoe(e, t))) continue;  // zombies : les balles traversent les alliés
         const h = rayVsCharacter(origin.x, origin.y, origin.z, d.x, d.y, d.z, t, bestT);
         if (h && h.t > minT && h.t < bestT) { bestT = h.t; hitEnt = t; head = h.head; }
       }
@@ -764,7 +840,7 @@ export class Game {
       }
       if (hitEnt) {
         const falloff = bestT > w.range * 0.5 ? 0.75 : 1;
-        this.dealHit(e, hitEnt, w.dmg * (head ? 2 : 1) * falloff, head, slot.key);
+        this.dealHit(e, hitEnt, w.dmg * (head ? 2 : 1) * falloff * zk, head, slot.key);
       }
       if (!firstEnd || p < 3) {
         const fxm = { t: 'fx', w: slot.key, sup: w.supAtt ? 1 : 0, s: [muzzle.x, muzzle.y, muzzle.z].map(v => +v.toFixed(2)), e: [end.x, end.y, end.z].map(v => +v.toFixed(2)), h: hitEnt ? 1 : 0, mt: hitEnt ? 'f' : this.bulletMat(wr.box, end.x, end.z) };
@@ -872,7 +948,7 @@ export class Game {
     if (!slot || inv.reloadT > 0) return;
     const w = wstats(slot.key, slot.rar, slot.att);
     if (slot.mag >= w.mag || slot.reserve <= 0) return;
-    inv.reloadT = w.reload;
+    inv.reloadT = inv.reloadDur = w.reload * (this.zm && hasPerk(e, 'vif') ? 0.5 : 1);
     e.cycleT = 0;
     // les autres joueurs entendent ce rechargement
     if (this.mode === 'host') this.net.broadcast({ t: 'rl', id: e.id, k: slot.key, r: slot.rar || 0 });
@@ -915,6 +991,7 @@ export class Game {
     this.unlocked = r.newly.map(x => x.name);
   }
   statLines() {
+    if (this.zm) return this.zStatLines();
     const S = this.stats, fav = Object.entries(S.wDmg).sort((a, b) => b[1] - a[1])[0];
     const sec = Math.max(0, Math.round(((S.tEnd || performance.now()) - (S.t0 || performance.now())) / 1000));
     const fn = fav ? (WEAPONS[fav[0]]?.name || NADES[fav[0]]?.name || fav[0]) : '—';
@@ -941,12 +1018,13 @@ export class Game {
     const r0 = inv.reloadT;
     inv.reloadT -= dt;
     if (w?.reloadSeq) {
-      const p0 = 1 - r0 / w.reload, p1 = 1 - Math.max(0, inv.reloadT) / w.reload;
+      const R = inv.reloadDur || w.reload, p0 = 1 - r0 / R, p1 = 1 - Math.max(0, inv.reloadT) / R;
       for (const [t, snd] of w.reloadSeq) if (t > p0 && t <= p1) this.gearSound(e, snd);
     }
     if (inv.reloadT <= 0) {
       inv.reloadT = 0;
       if (s) { const take = Math.min(w.mag - s.mag, s.reserve); s.mag += take; s.reserve -= take; }
+      inv.reloadDur = 0;
     }
   }
   gearSound(e, snd) {
@@ -1239,7 +1317,7 @@ export class Game {
   }
   requestDoor(e, dr, a) {
     if (a === 'toggle' && dr.barr > 0) { if (e === this.me) this.hud.centerMsg('Porte barricadée : casse les planches pour passer', 1400); return; }
-    if (a === 'barr' && (dr.barr > 0)) return;
+    if (a === 'barr' && dr.barr >= (this.zm ? 99 : 0.001)) return;
     if (a === 'barr' && dr.open) { if (e === this.me) this.hud.centerMsg('Ferme la porte (E) avant de la barricader', 1400); return; }
     if (performance.now() - (dr.reqT || 0) < 350) return;
     dr.reqT = performance.now();
@@ -1255,7 +1333,9 @@ export class Game {
       if (dr.open && [...this.ents.values()].some(o => o.alive && Math.abs(dr.axis === 'x' ? o.z - dr.c : o.x - dr.c) < 0.42 && (dr.axis === 'x' ? o.x : o.z) > dr.a - 0.1 && (dr.axis === 'x' ? o.x : o.z) < dr.b + 0.1)) return;
       this.sendDoor(dr.id, !dr.open, 0, entId);
     } else if (a === 'barr') {
-      if (dr.open || dr.barr > 0) return;
+      if (dr.open || dr.barr >= (this.zm ? 99 : 0.001)) return;
+      // zombies : +10 points par planche reclouée (300 par manche au maximum)
+      if (this.zm) { const add = Math.min((3 - Math.ceil(dr.barr / 34)) * 10, 300 - (e.barrPts || 0)); if (add > 0) { e.barrPts = (e.barrPts || 0) + add; this.zAddPts(e, add); } }
       this.sendDoor(dr.id, false, 100, entId);
     }
   }
@@ -1500,8 +1580,9 @@ export class Game {
     // --- hôte : bots, zone, envoi de l'état
     if (this.isHost) {
       if (this.state === 'play') {
-        for (const e of this.ents.values()) if (e.isBot && e.alive) this.updateBot(e, dt);
+        for (const e of [...this.ents.values()]) if (e.isBot && e.alive) this.updateBot(e, dt);
         this.updateZone(dt);
+        if (this.zm && this.state === 'play') this.zUpdate(dt);
         if (this.dm) {
           for (const e of this.ents.values()) if (!e.alive && e.respawnT > 0 && (e.respawnT -= dt) <= 0) this.hostRespawn(e);
           this.dmLeft -= dt;
@@ -1531,14 +1612,16 @@ export class Game {
       this.sendT -= dt;
       if (this.sendT <= 0 && me.alive) {
         this.sendT = SEND_RATE;
-        this.net.send({ t: 'st', x: +me.x.toFixed(2), y: +me.y.toFixed(2), z: +me.z.toFixed(2), yaw: +me.yaw.toFixed(3), pitch: +me.pitch.toFixed(3), c: me.crouch, w: me.weapon, s: +me.speed.toFixed(1), ma: +me.moveAngle.toFixed(2), g: me.onGround, wr: me.wr || 0, nd: NADE_KEYS.map(k => me.inv.nades[k]), inv: me.inv.slots.filter(Boolean).map(s => [s.key, s.rar || 0, s.att ? (s.att.sil ? 's' : '') + (s.att.scope ? 'l' : '') + (s.att.mag ? 'm' : '') : '']) });
+        this.net.send({ t: 'st', x: +me.x.toFixed(2), y: +me.y.toFixed(2), z: +me.z.toFixed(2), yaw: +me.yaw.toFixed(3), pitch: +me.pitch.toFixed(3), c: me.crouch, w: me.weapon, s: +me.speed.toFixed(1), ma: +me.moveAngle.toFixed(2), g: me.onGround, wr: me.wr || 0, nd: NADE_KEYS.map(k => me.inv.nades[k]), inv: me.inv.slots.filter(Boolean).map(s => [s.key, s.rar || 0, s.att ? (s.att.sil ? 's' : '') + (s.att.scope ? 'l' : '') + (s.att.mag ? 'm' : '') : '']), ...(this.zm ? { rv: this.myRevive, wp: me.inv.slots[me.inv.cur]?.pap ? 1 : 0 } : {}) });
       }
     }
 
     // --- visuels des personnages
+    if (this.zm) this.zTick(dt);
     for (const e of this.ents.values()) {
       e.char.root.position.set(e.x, e.y, e.z);
       e.char.root.rotation.y = e.yaw;
+      if (this.zm) this.zVisual(e, dt);
       this.footsteps(e, dt);
       this.tickRemoteReload(e, dt);
       e.char.update(dt, { speed: e.speed, pitch: e.pitch, crouch: e.crouch, onGround: e.onGround, dead: !e.alive, moveAngle: e.moveAngle, fists: !e.weapon });
@@ -1551,7 +1634,7 @@ export class Game {
       const scopedIn = this.input.aim && this.curStats(me)?.scope && this.vm.ads > 0.85;
       this.vm.update(dt, {
         aim: this.input.aim, speed: me.speed, onGround: me.onGround, crouch: me.crouch, sprint: this.input.sprint,
-        reload: inv.reloadT > 0 && slot ? 1 - inv.reloadT / wstats(slot.key, slot.rar, slot.att).reload : -1,
+        reload: inv.reloadT > 0 && slot ? 1 - inv.reloadT / (inv.reloadDur || wstats(slot.key, slot.rar, slot.att).reload) : -1,
         yaw: me.yaw, pitch: me.pitch, visible: me.alive && !scopedIn,
       });
     }
@@ -1596,7 +1679,8 @@ export class Game {
     inv.fireCd = Math.max(0, inv.fireCd - dt);
     const canAct = this.state === 'play';
 
-    if (inp.consume('crouch')) me.crouch = !me.crouch;
+    if (inp.consume('crouch') && !me.down) me.crouch = !me.crouch;
+    if (me.down) me.crouch = true;
     if (inp.consume('swap')) this.swapWeapon(me, 1 - inv.cur);
     if (inp.consume('slot0')) this.swapWeapon(me, 0);
     if (inp.consume('slot1')) this.swapWeapon(me, 1);
@@ -1607,12 +1691,13 @@ export class Game {
 
     // déplacement
     let mx = inp.move.x, my = inp.move.y;
-    if (!canAct) { mx = 0; my = 0; }
+    if (!canAct || this.myRevive) { mx = 0; my = 0; }
     const len = Math.hypot(mx, my);
     let spd = me.crouch ? 2.4 : inp.aim ? 3.2 : (inp.sprint && my > 0.3 && !inp.fire) ? 6.6 : 5.0;
+    if (this.zm) { if (me.down) spd = 0.6; else if (hasPerk(me, 'sprint')) spd *= 1.18; }
     const fx = -Math.sin(me.yaw), fz = -Math.cos(me.yaw), rx = Math.cos(me.yaw), rz = -Math.sin(me.yaw);
     const vx = (fx * my + rx * mx) * spd, vz = (fz * my + rz * mx) * spd;
-    if (inp.consume('jump') && me.onGround && canAct) { me.vy = 7.2; me.onGround = false; if (me.crouch) me.crouch = false; }
+    if (inp.consume('jump') && me.onGround && canAct && !me.down) { me.vy = 7.2; me.onGround = false; if (me.crouch) me.crouch = false; }
     const ox = me.x, oz = me.z;
     this.map.phys.move(me, vx * dt, vz * dt, dt);
     me.speed = Math.hypot(me.x - ox, me.z - oz) / dt;
@@ -1640,6 +1725,23 @@ export class Game {
     if (inp.consume('nade') && canAct) this.playerThrow(me);
     inv.nadeCd = Math.max(0, inv.nadeCd - dt);
 
+    // zombies : réanimer un allié à terre (E), acheter aux stations (E)
+    if (this.zm) {
+      let da = null;
+      if (!me.down) for (const o of this.ents.values()) if (o !== me && !o.isZ && o.alive && o.down && (o.x - me.x) ** 2 + (o.z - me.z) ** 2 < 1.6 * 1.6) da = o;
+      this.nearDown = da;
+      if (this.myRevive) { const o = this.ents.get(this.myRevive); if (!o || !o.down || !o.alive || me.down || (o.x - me.x) ** 2 + (o.z - me.z) ** 2 > 2.1 * 2.1 || inp.fire) this.myRevive = null; }
+      if (da && canAct && inp.consume('pick')) { this.myRevive = this.myRevive === da.id ? null : da.id; }
+      let st = null, bd = 1.9 * 1.9;
+      if (!me.down && !da) for (const it of this.items.values()) { if (it.kind !== 'zst') continue; const dd = (it.x - me.x) ** 2 + (it.z - me.z) ** 2; if (dd < bd) { bd = dd; st = it; } }
+      this.nearItem = st;
+      if (st && canAct && inp.consume('pick')) this.requestPickup(me, st);
+      const nd = canAct && !me.down && !da ? this.nearestDoor(me) : null;
+      this.nearDoor = st ? null : nd;
+      if (inp.consume('pick') && this.nearDoor) this.requestDoor(me, this.nearDoor, 'toggle');
+      if (inp.consume('barr') && nd) this.requestDoor(me, nd, 'barr');
+      return;
+    }
     // objets proches
     const near = this.nearestItem(me);
     this.nearItem = near;
@@ -1667,7 +1769,7 @@ export class Game {
   }
 
   nextSpectate(dir = 1) {
-    let alive = [...this.ents.values()].filter(e => e.alive && e !== this.me);
+    let alive = [...this.ents.values()].filter(e => e.alive && e !== this.me && !e.isZ);
     // en équipes, on regarde d'abord ses coéquipiers
     if (this.teamMode) { const mates = alive.filter(e => e.team === this.me.team); if (mates.length) alive = mates; }
     if (!alive.length) return;
@@ -1692,7 +1794,7 @@ export class Game {
     this.camera.updateProjectionMatrix();
 
     if (me.alive) {
-      this.eyeH += ((me.crouch ? 1.12 : EYE) - this.eyeH) * Math.min(1, dt * 12);
+      this.eyeH += ((me.down ? 0.72 : me.crouch ? 1.12 : EYE) - this.eyeH) * Math.min(1, dt * 12);
       this.camera.position.set(me.x, me.y + this.eyeH, me.z);
       this.camera.rotation.set(pitch, yaw, 0, 'YXZ');
       if (this.shake > 0) {
@@ -1733,6 +1835,7 @@ export class Game {
   updateZone(dt) {
     const z = this.zone;
     if (this.dm) { this.healTick(dt); z.left = Math.max(0, this.dmLeft); z.shrinking = false; return; }
+    if (this.zm) { this.healTick(dt); z.left = 0; z.shrinking = false; return; }
     const ph = z.phases[z.phase];
     z.t += dt;
     if (ph) {
@@ -1783,6 +1886,8 @@ export class Game {
 
   // ---------------------------------------------------------------- bots (sur l'hôte)
   updateBot(e, dt) {
+    if (e.isZ) return this.updateZombie(e, dt);
+    if (e.down) { e.speed = 0; e.crouch = true; return; }
     const B = e.brain, inv = e.inv;
     inv.fireCd = Math.max(0, inv.fireCd - dt);
     // portes : un bot ouvre une porte fermée, et défonce les planches d'une porte barricadée
@@ -1831,7 +1936,7 @@ export class Game {
     // objectif de déplacement
     const z = this.zone;
     const zoneD = Math.hypot(e.x - z.cx, e.z - z.cz);
-    let goal = null, wantFace = null, strafe = 0;
+    let goal = this.zm ? this.zBotGoal(e, B) : null, wantFace = null, strafe = 0;
     const needWeapon = !armed || (slot.mag === 0 && slot.reserve === 0);
     if (zoneD > z.r - 2 || (z.to && Math.hypot(e.x - z.to.cx, e.z - z.to.cz) > z.to.r - 1 && z.left < 12)) {
       const tz = z.to && z.left < 12 ? z.to : z;
@@ -1844,7 +1949,9 @@ export class Game {
       if (!needWeapon) {
         const w = wstats(slot.key, slot.rar, slot.att);
         const ideal = w.melee ? 1.0 : w.pellets > 1 ? 4 : w.scope ? 18 : 9;
-        if (!goal && d > ideal * 1.6) goal = { x: tgt.x, z: tgt.z };
+        if (!goal && d > ideal * 1.6 && !this.zm) goal = { x: tgt.x, z: tgt.z };
+        // zombies : on recule quand un zombie est trop près
+        if (this.zm && d < 3.2 && !B.revive) goal = { x: e.x - (tgt.x - e.x) / d * 3, z: e.z - (tgt.z - e.z) / d * 3 };
         B.strafeT -= dt;
         if (B.strafeT <= 0) { B.strafeT = 0.6 + Math.random() * 1.2; B.strafe = Math.random() < 0.5 ? -1 : 1; if (Math.random() < 0.15) e.crouch = !e.crouch; }
         strafe = B.strafe;
@@ -1882,14 +1989,14 @@ export class Game {
       } else {
         // sans arme : poings si proche, sinon chercher une arme
         if (d < 1.7 && B.reactT <= 0) this.fire(e, null, null);
-        else if (!goal && d < 6) goal = { x: tgt.x, z: tgt.z };
+        else if (!goal && d < 6 && !this.zm) goal = { x: tgt.x, z: tgt.z };
       }
-    } else if (tgt && B.lastSeen) {
+    } else if (tgt && B.lastSeen && !this.zm) {
       if (!goal) goal = B.lastSeen;
     }
     if (tgtVisible) B.lastSeen = { x: tgt.x, z: tgt.z };
 
-    if (!goal) {
+    if (!goal && !this.zm) {
       // chercher un objet utile
       let best = null, bd = needWeapon ? 40 : 14;
       for (const it of this.items.values()) {
@@ -1905,7 +2012,7 @@ export class Game {
         if (bd < 1.0 || (best.kind === 'crate' && dc < 1.6)) this.hostPickup(e.id, best.id);
       }
     }
-    if (!goal) {
+    if (!goal && !this.zm) {
       if (!B.goal || Math.hypot(B.goal.x - e.x, B.goal.z - e.z) < 1.5 || B.goalT <= 0) {
         // errance vers un point aléatoire à l'intérieur de la zone
         for (let k = 0; k < 10; k++) {
@@ -1968,3 +2075,6 @@ export class Game {
     }
   }
 }
+
+// mode zombies : méthodes dans zombies.js
+Object.assign(Game.prototype, ZombieMixin);
