@@ -59,8 +59,8 @@
     "isAccessibleForFree": true
   }
   </script>
-  <script type="module" crossorigin src="./assets/index-r3ji6NnK.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-DeTbTOD6.css">
+  <script type="module" crossorigin src="./assets/index-BXCaFIie.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-4Shq3vjw.css">
 </head>
 <body>
   <canvas id="game"></canvas>
@@ -87,7 +87,9 @@
           <button data-v="br" class="on">Battle royale</button>
           <button data-v="teams">Équipes</button>
           <button data-v="dm">Match à mort</button>
+          <button data-v="zombies">🧟 Zombies</button>
         </div>
+        <p class="tag hidden" id="zombieInfo">Tous ensemble contre des manches de zombies : gagne des points, achète des armes, des atouts et ouvre la boîte mystère. Les bots deviennent tes alliés.</p>
         <div class="seg two-seg hidden" id="teamSeg">
           <button data-v="2" class="on">Duos (2)</button>
           <button data-v="3">Trios (3)</button>
@@ -205,6 +207,16 @@
       <div id="nadeBox" title="G : lancer · B : changer"><i id="nadeIcon"></i><b id="nadeCount">0</b><small id="nadeName">Grenade</small></div>
     </div>
     <div id="pickupHint"></div>
+    <!-- mode zombies -->
+    <div id="zHud" class="hidden">
+      <div id="zWave">1</div>
+      <div id="zPts"></div>
+      <div id="zPerks"></div>
+      <div id="zPow"></div>
+      <div id="zDown" class="hidden"><b>À TERRE</b><span id="zDownT"></span></div>
+      <div id="zRev" class="hidden"><span id="zRevName"></span><div class="zbar"><i id="zRevBar"></i></div></div>
+      <div id="zFlash"></div>
+    </div>
     <button id="btnPause" class="small">☰</button>
 
     <!-- contrôles tactiles -->
