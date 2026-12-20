@@ -199,11 +199,7 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
       // et laissaient voir un filet de l'autre couleur au-dessus des portes
       const mats = [null, null, 'wallTop', null, posMat, negMat];
       if (s.kind === 'solid') addWallBox(s.a, 0, z0, s.b, WALL_H, z1, [s.b >= xb ? posMat : null, s.a <= xa ? posMat : null, 'wallTop', null, posMat, negMat]);
-      if (s.kind !== 'solid') { // tableaux (côtés) de l'ouverture
-        const ya = s.kind === 'door' ? 0 : 0.95, yb = s.kind === 'door' ? DOOR_H : 2.25;
-        B.box(s.a, ya, z0, s.a, yb, z1, [posMat, null, null, null, null, null]);
-        B.box(s.b, ya, z0, s.b, yb, z1, [null, posMat, null, null, null, null]);
-      }
+      // pas de « tableaux » ici : le cadre (frameOpening) couvre les côtés de l'ouverture ; deux faces au même endroit scintillaient
       if (s.kind === 'door') {
         addWallBox(s.a, DOOR_H, z0, s.b, WALL_H, z1, mats);
         frameOpening(s.a, s.b, z, 'x', 0, DOOR_H, extSide);
@@ -211,7 +207,7 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
         if (extSide) extDoors.push({ x: (s.a + s.b) / 2, z, axis: 'x', out: extSide, w: s.b - s.a });
         else if (r() < 0.8) doorLeaf(s.a, s.b, z, 'x', leafSide);
       } else if (s.kind === 'window') {
-        addWallBox(s.a, 0, z0, s.b, 0.95, z1, mats);
+        addWallBox(s.a, 0, z0, s.b, 0.95, z1, mats.map((m, i) => i === 2 ? null : m)); // dessus caché par l'appui du cadre
         addWallBox(s.a, 2.25, z0, s.b, WALL_H, z1, mats);
         addGlass(s.a, 0.95, z - 0.012, s.b, 2.25, z + 0.012);
         frameOpening(s.a, s.b, z, 'x', 0.95, 2.25, extSide, true);
@@ -228,11 +224,6 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
     for (const s of cut(za, zb, openings)) {
       const mats = [posMat, negMat, 'wallTop', null, null, null];
       if (s.kind === 'solid') addWallBox(x0, 0, s.a, x1, WALL_H, s.b, [posMat, negMat, 'wallTop', null, s.b >= zb ? posMat : null, s.a <= za ? posMat : null]);
-      if (s.kind !== 'solid') {
-        const ya = s.kind === 'door' ? 0 : 0.95, yb = s.kind === 'door' ? DOOR_H : 2.25;
-        B.box(x0, ya, s.a, x1, yb, s.a, [null, null, null, null, posMat, null]);
-        B.box(x0, ya, s.b, x1, yb, s.b, [null, null, null, null, null, posMat]);
-      }
       if (s.kind === 'door') {
         addWallBox(x0, DOOR_H, s.a, x1, WALL_H, s.b, mats);
         frameOpening(s.a, s.b, x, 'z', 0, DOOR_H, extSide);
@@ -240,7 +231,7 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
         if (extSide) extDoors.push({ x, z: (s.a + s.b) / 2, axis: 'z', out: extSide, w: s.b - s.a });
         else if (r() < 0.8) doorLeaf(s.a, s.b, x, 'z', leafSide);
       } else if (s.kind === 'window') {
-        addWallBox(x0, 0, s.a, x1, 0.95, s.b, mats);
+        addWallBox(x0, 0, s.a, x1, 0.95, s.b, mats.map((m, i) => i === 2 ? null : m));
         addWallBox(x0, 2.25, s.a, x1, WALL_H, s.b, mats);
         addGlass(x - 0.012, 0.95, s.a, x + 0.012, 2.25, s.b);
         frameOpening(s.a, s.b, x, 'z', 0.95, 2.25, extSide, true);
