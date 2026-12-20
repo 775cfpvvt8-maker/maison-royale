@@ -37,6 +37,7 @@ export const QUALITY = {
 
 const SNAP_RATE = 1 / 15, SEND_RATE = 1 / 20;
 const EYE = 1.55;
+const tmpC = new THREE.Color();
 const tmpV = new THREE.Vector3(), tmpV2 = new THREE.Vector3(), tmpV3 = new THREE.Vector3(), tmpV4 = new THREE.Vector3();
 
 // distance le long du rayon jusqu'à une boîte {x0,y0,z0,x1,y1,z1}, ou null
@@ -102,11 +103,17 @@ export class Game {
     this.envRT = this.pmrem.fromScene(envScene, 0.02);
     scene.environment = this.envRT.texture;
     scene.environmentIntensity = 0.5;
-    scene.background = this.envRT.texture;
-    scene.backgroundIntensity = 0.32;
-    sky.material.dispose();
+    // ciel visible : le vrai ciel calculé en direct, pour que le soleil puisse se coucher (jour / soir / nuit)
+    su.sunPosition.value = sunDir.clone();
+    sky.material.fragmentShader = sky.material.fragmentShader
+      .replace('uniform float time;', 'uniform float time;\nuniform float skyGain;')
+      .replace('gl_FragColor = vec4( texColor, 1.0 );', 'gl_FragColor = vec4( texColor * skyGain, 1.0 );');
+    su.skyGain = { value: 0.32 };
+    sky.frustumCulled = false; sky.renderOrder = -2;
+    this.sky = sky;
+    scene.add(sky);
     scene.fog = new THREE.FogExp2(0xc6d5e2, 0.0021);
-    const hemi = new THREE.HemisphereLight(0xd8e6ff, 0x6b5a45, 0.75);
+    const hemi = this.hemi = new THREE.HemisphereLight(0xd8e6ff, 0x6b5a45, 0.75);
     scene.add(hemi);
     const sun = this.sun = new THREE.DirectionalLight(0xfff0d8, 2.3);
     this.map = generateMap(opts.mapKey, opts.seed, q);
@@ -124,6 +131,12 @@ export class Game {
     this.setupPost();
     scene.add(this.map.group);
     scene.add(this.map.doorGroup);
+
+    // jour / soir / nuit : étoiles, lune, lampe torche (créées tout de suite pour éviter une recompilation en cours de partie)
+    this.setupSkyNight(scene, span);
+    this.tod = ['jour', 'soir', 'nuit', 'cycle'].includes(opts.tod) ? opts.tod : 'jour';
+    this.dayT = { jour: 0, soir: 0.5, nuit: 1, cycle: 0 }[this.tod];
+    this.applyTime(this.dayT);
 
     // flash de bouche (une seule lumière réutilisée)
     this.flashLight = new THREE.PointLight(0xffb347, 0, 4, 2);
@@ -1399,6 +1412,57 @@ export class Game {
     if (this.flashT > 0) { this.flashT -= dt; if (this.flashT <= 0) this.flashLight.intensity = 0; }
   }
 
+  // ---------------------------------------------------------------- jour et nuit
+  setupSkyNight(scene, span) {
+    const n = 900, pos = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) {
+      const u = Math.random(), v = Math.random() * 0.9 + 0.1;     // hémisphère haut (hasard local : ne touche pas au tirage partagé)
+      const th = u * Math.PI * 2, y = v, rr = Math.sqrt(1 - y * y);
+      pos.set([Math.cos(th) * rr * 900, y * 900, Math.sin(th) * rr * 900], i * 3);
+    }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    this.stars = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xffffff, size: 1.6, sizeAttenuation: false, transparent: true, opacity: 0, depthWrite: false, fog: false }));
+    this.stars.renderOrder = -1; this.stars.frustumCulled = false;
+    scene.add(this.stars);
+    this.moonDir = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - 42), THREE.MathUtils.degToRad(-140));
+    this.moon = new THREE.Sprite(new THREE.SpriteMaterial({ map: T.radialGlow(), color: 0xdfe8ff, transparent: true, opacity: 0, depthWrite: false, fog: false }));
+    this.moon.scale.setScalar(38); this.moon.position.copy(this.moonDir).multiplyScalar(850);
+    scene.add(this.moon);
+    // lampe torche du joueur (éteinte de jour)
+    if (this.torch) this.camera.remove(this.torch, this.torch.target);
+    this.torch = new THREE.SpotLight(0xfff1d6, 0, 30, 0.5, 0.55, 1.6);
+    this.torch.position.set(0.15, -0.1, 0);
+    this.torch.target.position.set(0, -0.6, -6);
+    this.camera.add(this.torch, this.torch.target);
+    this.span = span;
+  }
+
+  // t : 0 = plein jour, 0,5 = coucher de soleil, 1 = nuit
+  applyTime(t) {
+    if (!this.sun) return;
+    const k3 = (a, b, c) => t < 0.5 ? a + (b - a) * t * 2 : b + (c - b) * (t - 0.5) * 2;
+    const c3 = (a, b, c, out) => t < 0.5 ? out.setHex(a).lerp(tmpC.setHex(b), t * 2) : out.setHex(b).lerp(tmpC.setHex(c), (t - 0.5) * 2);
+    const night = THREE.MathUtils.smoothstep(t, 0.6, 1);
+    // soleil qui descend, puis la lune prend le relais
+    const sunEl = t <= 0.5 ? 38 - 33 * t * 2 : 5 - 17 * Math.min(1, (t - 0.5) / 0.3);   // 38° → 5° (coucher) → -12° (nuit)
+    const dir = tmpV.setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - sunEl), THREE.MathUtils.degToRad(35));
+    this.sky.material.uniforms.sunPosition.value.copy(dir);
+    this.sky.material.uniforms.skyGain.value = k3(0.32, 0.34, 0.6);
+    if (t > 0.62) dir.copy(this.moonDir);
+    this.sun.position.copy(dir).multiplyScalar(80);
+    c3(0xfff0d8, 0xff7a3c, 0xa9bfff, this.sun.color);
+    this.sun.intensity = t > 0.62 ? 0.45 * night : k3(2.3, 1.8, 0.5) * (1 - THREE.MathUtils.smoothstep(t, 0.5, 0.62));
+    c3(0xd8e6ff, 0xff9f6e, 0x5a6c99, this.hemi.color);
+    c3(0x6b5a45, 0x5c4034, 0x2a2630, this.hemi.groundColor);
+    this.hemi.intensity = k3(0.75, 0.55, 0.42);
+    c3(0xc6d5e2, 0xe39468, 0x0c1526, this.scene.fog.color);
+    this.scene.environmentIntensity = k3(0.5, 0.28, 0.07);
+    this.stars.material.opacity = night;
+    this.moon.material.opacity = night * 0.95;
+    this.torch.intensity = night * 14;
+    this.isNight = night > 0.5;
+  }
+
   // ---------------------------------------------------------------- boucle
   update(dt) {
     if (!this.running) return;
@@ -1410,6 +1474,8 @@ export class Game {
       this.hud.centerMsg(this.countdown > 0.5 ? `La partie commence dans ${Math.ceil(this.countdown - 0.5)}…` : 'GO !', 600);
       if (this.isHost && this.countdown <= 0) { this.state = 'play'; this.broadcast({ t: 'go' }); }
     }
+    // cycle : la partie commence de jour et se termine de nuit (≈ 5 min)
+    if (this.tod === 'cycle' && this.state === 'play' && this.dayT < 1) { this.dayT = Math.min(1, this.dayT + dt / 300); this.applyTime(this.dayT); }
 
     // --- joueur local
     const me = this.me;

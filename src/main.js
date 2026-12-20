@@ -50,6 +50,7 @@ const settings = {
   diff: localStorage.getItem('mr_diff') || 'normal',
   mode: localStorage.getItem('mr_mode') || 'br',
   teamSize: +(localStorage.getItem('mr_teamSize') || 2),
+  tod: localStorage.getItem('mr_tod') || 'cycle',
 };
 if (!MAPS[settings.map]) settings.map = 'moyenne';
 $('name').value = settings.name;
@@ -87,6 +88,8 @@ $('btnTuto').onclick = () => { localStorage.removeItem('mr_tuto'); $('btnTuto').
 function renderMenu() {
   document.querySelectorAll('#mapSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === settings.map));
   document.querySelectorAll('#diffSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === settings.diff));
+  document.querySelectorAll('#todSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === settings.tod));
+  localStorage.setItem('mr_tod', settings.tod);
   document.querySelectorAll('#modeSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === settings.mode));
   document.querySelectorAll('#teamSeg button').forEach(b => b.classList.toggle('on', +b.dataset.v === settings.teamSize));
   $('teamSeg').classList.toggle('hidden', settings.mode !== 'teams');
@@ -104,6 +107,7 @@ function renderMenu() {
 }
 document.querySelectorAll('#mapSeg button').forEach(b => b.onclick = () => { settings.map = b.dataset.v; renderMenu(); });
 document.querySelectorAll('#diffSeg button').forEach(b => b.onclick = () => { settings.diff = b.dataset.v; renderMenu(); });
+document.querySelectorAll('#todSeg button').forEach(b => b.onclick = () => { settings.tod = b.dataset.v; renderMenu(); });
 document.querySelectorAll('#modeSeg button').forEach(b => b.onclick = () => { settings.mode = b.dataset.v; renderMenu(); });
 document.querySelectorAll('#teamSeg button').forEach(b => b.onclick = () => { settings.teamSize = +b.dataset.v; renderMenu(); });
 $('botsOn').onchange = (e) => { settings.bots = e.target.checked; renderMenu(); };
@@ -148,7 +152,7 @@ function buildPlayers(humans, seed) {
 }
 
 // options de la manche : mode de jeu, taille des équipes, difficulté des bots
-const roundOpts = () => ({ game: settings.mode, teamSize: settings.teamSize, diff: settings.diff });
+const roundOpts = () => ({ game: settings.mode, teamSize: settings.teamSize, diff: settings.diff, tod: settings.tod });
 
 function startGame(opts) {
   initAudio();
