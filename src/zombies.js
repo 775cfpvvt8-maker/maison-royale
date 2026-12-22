@@ -250,18 +250,29 @@ export function stationModel(st, solo) {
   const g = new THREE.Group();
   const std = (c, o = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.55, metalness: 0.2, ...o });
   const glow = (c) => new THREE.MeshBasicMaterial({ color: c });
+  // corps détaillé fait dans Blender (blender/maison.py), sinon version en code
+  const model = (name, parent, rough, metal, roles = {}) => {
+    if (!hasModel(name)) return false;
+    parent.add(new THREE.Mesh(modelGeo(name, roles, 0.9), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: rough, metalness: metal })));
+    return true;
+  };
   if (st === 'box') {
     // coffre en bois cerclé d'or, couvercle qui s'ouvre, colonne de lumière au-dessus
+    const det = model('s_box', g, 0.6, 0.3);
+    if (!det) {
     const b = new ColorBuilder();
     b.add(roundedBox(1.0, 0.42, 0.6, 0.03), 0x5a3b1e, [0, 0.21, 0]);
     for (const x of [-0.42, 0, 0.42]) b.box(0.06, 0.44, 0.62, 0xc9a23a, [x, 0.21, 0]);
     b.box(0.18, 0.14, 0.03, 0xc9a23a, [0, 0.3, -0.31]);
     g.add(new THREE.Mesh(b.build(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.3 })));
+    }
     const lid = new THREE.Group(); lid.position.set(0, 0.42, 0.3); g.add(lid);
+    if (!(det && model('s_box_lid', lid, 0.6, 0.3))) {
     const lb = new ColorBuilder();
     lb.add(roundedBox(1.0, 0.14, 0.6, 0.03), 0x6a4624, [0, 0.07, -0.3]);
     for (const x of [-0.42, 0, 0.42]) lb.box(0.06, 0.15, 0.62, 0xc9a23a, [x, 0.07, -0.3]);
     lid.add(new THREE.Mesh(lb.build(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.3 })));
+    }
     g.userData.lid = lid;
     for (const sd of [-1, 1]) { const q = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.2), glow(0x9fe8ff)); q.position.set(sd * 0.22, 0.24, -0.305); q.rotation.y = Math.PI; g.add(q); }
     const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.4, 14, 16, 1, true), new THREE.MeshBasicMaterial({ color: 0x9fe8ff, transparent: true, opacity: 0.16, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
@@ -269,16 +280,19 @@ export function stationModel(st, solo) {
     const sg = signSprite('🎁 Boîte mystère', `${info.cost} pts`, info.css); sg.position.y = 1.15; g.add(sg);
   } else if (st.startsWith('w:')) {
     // râtelier mural : planche, arme accrochée, prix
+    if (!model('s_rack', g, 0.75, 0.1)) {
     const b = new ColorBuilder();
     b.add(roundedBox(1.0, 0.95, 0.12, 0.02), 0x3b2c1e, [0, 1.05, 0.22]);
     b.box(1.04, 0.05, 0.16, 0x23190f, [0, 1.54, 0.22]); b.box(1.04, 0.05, 0.16, 0x23190f, [0, 0.56, 0.22]);
     b.add(roundedBox(1.0, 0.56, 0.6, 0.03), 0x4a3a2a, [0, 0.28, 0]);
     for (const x of [-0.3, 0.3]) b.box(0.05, 0.1, 0.08, 0x777777, [x, 0.98, 0.13]);
     g.add(new THREE.Mesh(b.build(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 })));
+    }
     const wm = weaponModel(info.key, 0); wm.rotation.y = Math.PI / 2; wm.position.set(0, 1.08, 0.1); wm.scale.setScalar(1.25); g.add(wm);
     const sg = signSprite(info.name, `${info.cost} pts · munitions ${info.ammo}`, info.css); sg.position.y = 1.85; g.add(sg);
   } else if (st === 'forge') {
     // machine d'amélioration : socle métallique, foyer rougeoyant, enclume
+    if (!model('s_forge', g, 0.5, 0.45)) {
     const b = new ColorBuilder();
     b.add(roundedBox(1.0, 1.0, 0.6, 0.05), 0x2b2d31, [0, 0.5, 0]);
     b.add(roundedBox(0.9, 0.12, 0.5, 0.03), 0x4a4d55, [0, 1.06, 0]);
@@ -287,21 +301,27 @@ export function stationModel(st, solo) {
     for (const x of [-0.46, 0.46]) b.cyl(0.05, 0.05, 1.6, 0x55585f, [x, 0.8, 0.25]);
     b.box(1.0, 0.1, 0.12, 0x55585f, [0, 1.6, 0.25]);
     g.add(new THREE.Mesh(b.build(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.7 })));
+    }
     const fire = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.4), glow(0xff5a12)); fire.position.set(0, 0.5, -0.305); fire.rotation.y = Math.PI; g.add(fire);
     g.userData.fire = fire;
     const sg = signSprite('⚒️ Forge', `${info.cost} pts`, info.css); sg.position.y = 1.95; g.add(sg);
   } else {
     // distributeur d'atout : grande machine colorée avec écran lumineux
     const P = PERKS[st];
+    const det = model('s_perk', g, 0.45, 0.25, { 1: P.color });
+    if (!det) {
     const body = new THREE.Mesh(roundedBox(0.95, 1.9, 0.58, 0.06), std(P.color));
     body.position.y = 0.95; g.add(body);
     const dark = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.55, 0.04), std(0x111111, { roughness: 0.2 }));
     dark.position.set(0, 0.55, -0.29); g.add(dark);
+    }
     const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.62), glow(new THREE.Color(P.color).lerp(new THREE.Color(0xffffff), 0.45)));
     screen.position.set(0, 1.35, -0.296); screen.rotation.y = Math.PI; g.add(screen);
     for (let i = 0; i < 3; i++) { const c = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.16, 10), glow(new THREE.Color(P.color).lerp(new THREE.Color(0xffffff), 0.2))); c.position.set(-0.2 + i * 0.2, 0.6, -0.33); g.add(c); }
+    if (!det) {
     const top = new THREE.Mesh(new THREE.BoxGeometry(0.97, 0.12, 0.6), std(0xdddddd, { metalness: 0.6 }));
     top.position.y = 1.92; g.add(top);
+    }
     const sg = signSprite(`${P.icon} ${P.name}`, `${info.cost} pts`, P.css); sg.position.y = 2.25; g.add(sg);
     g.userData.screen = screen;
   }

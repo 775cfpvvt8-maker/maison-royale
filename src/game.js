@@ -54,6 +54,9 @@ function rayAABB(o, d, b) {
   return t0;
 }
 
+// graine d'apparence d'un joueur : tout le nom compte, et chaque machine trouve la même
+const lookSeed = (t) => { let h = 2166136261; for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 16777619); return ((h ^ (h >>> 15)) >>> 0) / 4294967296; };
+
 export class Game {
   constructor(renderer, hud, input) {
     this.renderer = renderer;
@@ -253,7 +256,7 @@ export class Game {
 
   // ---------------------------------------------------------------- entités
   addEntity(p) {
-    const char = p.isZ ? new ZombieChar(p.variant || 0) : new Character(p.color, (p.id.length * 0.137 + p.name.charCodeAt(1 % p.name.length) * 0.0731) % 1, p.hat ?? -1);
+    const char = p.isZ ? new ZombieChar(p.variant || 0) : new Character(p.color, lookSeed(p.id + p.name), p.hat ?? -1);
     this.scene.add(char.root);
     const e = {
       id: p.id, name: String(p.name).replace(/[<>&"']/g, ''), color: p.color, isBot: !!p.isBot,

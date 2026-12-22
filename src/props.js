@@ -456,7 +456,7 @@ export function treePineParts(rnd, scale = 1) {
   return { trunk: T.build(), leaves };
 }
 
-export function bush(rnd, s = 1, flowers = false) {
+function bush_(rnd, s = 1, flowers = false) {
   const b = C();
   for (let i = 0; i < 4; i++) {
     const a = rnd() * 6.28, r = rnd() * 0.3 * s;
@@ -469,7 +469,7 @@ export function bush(rnd, s = 1, flowers = false) {
   return b.build();
 }
 
-export function streetLamp() {
+function streetLamp_() {
   const b = C();
   b.cyl(0.1, 0.14, 0.4, 0x2b2e33, [0, 0.2, 0]);
   b.cyl(0.05, 0.06, 5.2, 0x2b2e33, [0, 2.8, 0], [0, 0, 0], 8);
@@ -479,7 +479,7 @@ export function streetLamp() {
   return b.build();
 }
 
-export function mailbox() {
+function mailbox_() {
   const b = C();
   b.box(0.08, 1.0, 0.08, 0x3a3a3a, [0, 0.5, 0]);
   rb(b, 0.3, 0.26, 0.45, 0x2e5f8a, 0, 1.12, 0, 0.08);
@@ -487,7 +487,7 @@ export function mailbox() {
   return b.build();
 }
 
-export function gardenSet() {
+function gardenSet_() {
   const b = C();
   b.cyl(0.55, 0.55, 0.04, PAL.white, [0, 0.72, 0], [0, 0, 0], 20);
   b.cyl(0.03, 0.03, 0.72, PAL.black, [0, 0.36, 0]);
@@ -501,7 +501,7 @@ export function gardenSet() {
   return b.build();
 }
 
-export function lounger(color) {
+function lounger_(color) {
   const b = C();
   rb(b, 0.65, 0.08, 1.4, PAL.white, 0, 0.32, 0.2, 0.03);
   rb(b, 0.6, 0.08, 0.6, color, 0, 0.55, -0.6, 0.03, [0.6, 0, 0]);
@@ -510,7 +510,7 @@ export function lounger(color) {
   return b.build();
 }
 
-export function bbq() {
+function bbq_() {
   const b = C();
   b.sphere(0.32, PAL.black, [0, 0.85, 0], [1, 0.6, 1], 14);
   b.cyl(0.33, 0.33, 0.04, 0x333333, [0, 0.85, 0], [0, 0, 0], 16);
@@ -519,7 +519,7 @@ export function bbq() {
   return b.build();
 }
 
-export function garageShelf(w, rnd) {
+function garageShelf_(w, rnd) {
   const b = C();
   for (const x of [-w / 2, w / 2]) for (const z of [-0.2, 0.2]) b.box(0.04, 1.9, 0.04, 0x7a7f86, [x, 0.95, z]);
   for (let k = 0; k < 4; k++) {
@@ -538,7 +538,7 @@ export function garageShelf(w, rnd) {
 }
 
 // Lampe de plafond moderne (suspension)
-export function pendant(color = PAL.black) {
+function pendant_(color = PAL.black) {
   const b = C();
   b.cyl(0.006, 0.006, 0.9, PAL.black, [0, -0.45, 0], [0, 0, 0], 4);
   b.cyl(0.05, 0.25, 0.22, color, [0, -1.0, 0], [0, 0, 0], 20);
@@ -553,6 +553,29 @@ const BL = (name, roles, sx = 1, sy = 1, sz = 1) => hasModel(name) ? modelGeoFit
 const drain = (g) => { g.dispose(); };
 // mémorise le premier tirage pour choisir la variante sans tirer un nombre de plus
 const rec = (rnd) => { const f = () => { const v = rnd(); if (f.first === undefined) f.first = v; return v; }; return f; };
+// pièce de la maison ou de la carte (blender/maison.py), ou null si les modèles détaillés sont absents
+export const piece = (name, roles = {}, sx = 1, sy = 1, sz = 1) => BL(name, roles, sx, sy, sz);
+export function bush(rnd, s = 1, flowers = false) {
+  const rr = rec(rnd), old = bush_(rr, s, flowers);
+  const g = BL(rr.first < 0.5 ? 'p_bush0' : 'p_bush1', {}, s, s, s);
+  if (!g) return old;
+  drain(old);
+  const f = flowers && BL('p_bushfl', {}, s, s, s);
+  if (!f) return g;
+  const b = C(); b.addBuilt(g); b.addBuilt(f); g.dispose(); f.dispose();
+  return b.build();
+}
+export function streetLamp() { return BL('p_street') || streetLamp_(); }
+export function mailbox() { return BL('p_mailbox') || mailbox_(); }
+export function gardenSet() { return BL('p_garden') || gardenSet_(); }
+export function lounger(color) { return BL('p_lounger', { 1: color }) || lounger_(color); }
+export function bbq() { return BL('p_bbq') || bbq_(); }
+export function garageShelf(w, rnd) {
+  const old = garageShelf_(w, rnd), g = BL('p_gshelf', {}, w / 1.8);
+  if (!g) return old;
+  drain(old); return g;
+}
+export function pendant(color = PAL.black) { return BL('p_pendant', { 1: color }) || pendant_(color); }
 export function sofa(w, d, color, accent) { return BL('p_sofa', { 1: color, 2: accent }, w / 2.3, 1, d / 0.95) || sofa_(w, d, color, accent); }
 export function coffeeTable(w, d) { return BL('p_coffee', {}, w / 1.1, 1, d / 0.65) || coffeeTable_(w, d); }
 export function tvUnit(w, d) { return BL('p_tv', {}, w / 1.9, 1, d / 0.45) || tvUnit_(w, d); }

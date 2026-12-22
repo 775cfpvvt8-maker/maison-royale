@@ -46,6 +46,21 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
   const DR = new ColorBuilder();         // détails du toit (masqués avec le toit)
   const glow = new ColorBuilder();       // lampes (émissives, sans ombre)
 
+  // pièces détaillées faites dans Blender (blender/maison.py) : fusionnées comme le reste, et jamais de tirage
+  // aléatoire ni de collision en plus, pour que la carte soit la même avec ou sans elles.
+  // pose() renvoie false si le modèle manque : on garde alors la version en code.
+  const pieces = new Map();
+  const piece = (name, roles, sx = 1, sy = 1, sz = 1) => {
+    const k = [name, roles ? Object.values(roles).join('_') : '', sx.toFixed(3), sy, sz].join('|');
+    if (!pieces.has(k)) pieces.set(k, P.piece(name, roles, sx, sy, sz));
+    return pieces.get(k);
+  };
+  const pose = (b, name, pos, rot = 0, roles, sx, sy, sz) => { const g = piece(name, roles, sx, sy, sz); if (g) b.addBuilt(g, pos, rot); return !!g; };
+  // rotation d'une pièce murale (avant vers -z) pour qu'elle regarde vers « out » (-1 / +1) le long de l'axe normal au mur
+  const outRot = (axis, out) => axis === 'x' ? (out < 0 ? 0 : Math.PI) : (out < 0 ? Math.PI / 2 : -Math.PI / 2);
+  const home = mapKey !== 'ecole' && mapKey !== 'supermarche';
+  const extOps = [];   // ouvertures des façades (volets, jardinières)
+
   // ---------- matériaux
   const std = (o) => new THREE.MeshStandardMaterial(o);
   B.define('grass', std({ ...T.grass(), roughness: 1 }), 5);
@@ -76,6 +91,7 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
   B.define('glass', new THREE.MeshStandardMaterial({ color: 0xa8d4f0, transparent: true, opacity: 0.18, roughness: 0.02, metalness: 0.9, depthWrite: false, envMapIntensity: 1.5 }), 1);
   B.define('doorWood', std({ ...T.woodPanel('#6b4527'), roughness: 0.6 }), 1.2);
   // portes intérieures mobiles
+  const vcMat = std({ vertexColors: true, roughness: 0.7, metalness: 0.05 });
   const doors = [], doorGroup = new THREE.Group();
   const doorTex = T.woodPanel('#6b4527');
   const doorMat = std({ ...doorTex, roughness: 0.6 });
@@ -153,10 +169,10 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
     // spots encastrés / plafonnier
     const cx = (room.x0 + room.x1) / 2, cz = (room.z0 + room.z1) / 2;
     if (['cuisine', 'bureau', 'garage', 'bain', 'classe', 'couloir', 'cantine', 'gymnase', 'rayon', 'caisse', 'reserve'].includes(room.type)) {
-      for (const ox of [-1.4, 1.4]) for (const oz of [-1.4, 1.4]) glow.cyl(0.09, 0.09, 0.02, 0xfff4d6, [cx + ox, WALL_H - 0.01, cz + oz], [0, 0, 0], 12);
+      for (const ox of [-1.4, 1.4]) for (const oz of [-1.4, 1.4]) { glow.cyl(0.09, 0.09, 0.02, 0xfff4d6, [cx + ox, WALL_H - 0.01, cz + oz], [0, 0, 0], 12); pose(D, 'p_spot', [cx + ox, WALL_H, cz + oz]); }
     } else {
       glow.cyl(0.32, 0.32, 0.03, 0xfff4d6, [cx, WALL_H - 0.02, cz], [0, 0, 0], 24);
-      D.cyl(0.36, 0.36, 0.02, 0xdedede, [cx, WALL_H - 0.005, cz], [0, 0, 0], 24);
+      if (!pose(D, 'p_ceil', [cx, WALL_H, cz])) D.cyl(0.36, 0.36, 0.02, 0xdedede, [cx, WALL_H - 0.005, cz], [0, 0, 0], 24);
     }
   }
 
@@ -247,6 +263,7 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
   function frameOpening(a, b, c, axis, y0, y1, extSide, isWin) {
     const t = WALL_T / 2 + 0.035, fw = 0.07;
     const mat = isWin ? 'frame' : 'trim';
+    if (extSide) extOps.push({ a, b, c, axis, out: extSide, isWin });
     const bx = (p0, p1, q0, q1, ya, yb, m) => axis === 'x' ? B.box(p0, ya, q0, p1, yb, q1, m) : B.box(q0, ya, p0, q1, yb, p1, m);
     bx(a - fw, a, c - t, c + t, y0, y1 + fw, mat);
     bx(b, b + fw, c - t, c + t, y0, y1 + fw, mat);
@@ -286,6 +303,14 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
     openBox.mat = closedBox.mat = 'w'; openBox.door = closedBox.door = id;
     // maillage : pivot à la charnière
     const pivot = new THREE.Group();
+    const dg = piece('p_door', null, L / 1.45);
+    if (dg) {   // battant à panneaux, poignée, charnières
+      const g = dg.clone(); if (axis === 'z') g.rotateY(-Math.PI / 2);
+      const m = new THREE.Mesh(g, vcMat); m.position.y = 0.01; m.castShadow = m.receiveShadow = true;
+      if (axis === 'x') { pivot.position.set(a + 0.03, 0, c); m.position.x = 0.01; } else { pivot.position.set(c, 0, a + 0.03); m.position.z = 0.01; }
+      pivot.add(m);
+      for (const sd of [-1, 1]) { const q = c + sd * WALL_T / 2; pose(D, 'p_switch', axis === 'x' ? [b + 0.16, 1.15, q] : [q, 1.15, b + 0.16], outRot(axis, sd)); }
+    } else {
     const leaf = new THREE.Mesh(axis === 'x' ? new THREE.BoxGeometry(L, DOOR_H - 0.04, th) : new THREE.BoxGeometry(th, DOOR_H - 0.04, L), doorMat);
     leaf.castShadow = leaf.receiveShadow = true;
     if (axis === 'x') { pivot.position.set(a + 0.03, 0, c); leaf.position.set(L / 2 + 0.01, (DOOR_H - 0.04) / 2 + 0.01, 0); }
@@ -295,6 +320,7 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
       const knob = new THREE.Mesh(knobGeo, knobMat);
       if (axis === 'x') knob.position.set(L - 0.07, 1.05, sd * (th / 2 + 0.03)); else knob.position.set(sd * (th / 2 + 0.03), 1.05, L - 0.07);
       pivot.add(knob);
+    }
     }
     // angle ouvert : le battant se range contre le mur, du côté "side"
     const openAng = axis === 'x' ? (side > 0 ? -Math.PI / 2 : Math.PI / 2) : (side > 0 ? Math.PI / 2 : -Math.PI / 2);
@@ -343,6 +369,25 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
     wallZ(X0 + W, za, zb, extOpen(len, za, () => r() < 0.3), wallMat(roomAt(cfg.cols - 1, j), 3), extMat(), 1);
   }
   for (const x of [X0, X0 + W]) for (const z of [Z0, Z0 + Dp]) addWallBox(x - 0.2, 0, z - 0.2, x + 0.2, WALL_H + 0.05, z + 0.2, 'renderGrey');
+  // volets et jardinières des façades (maisons et manoir)
+  if (home) {
+    const col = { 1: [0x3d6b4f, 0x34608a, 0x7a2e2e, 0x5b6770][(seed >>> 4) % 4] };
+    extOps.forEach((o, i) => {
+      if (!o.isWin) return;
+      const lo = o.axis === 'x' ? X0 : Z0, hi = lo + (o.axis === 'x' ? W : Dp);
+      let sw = Math.min(0.5, o.a - lo - 0.35, hi - o.b - 0.35), nearDoor = false;
+      for (const q of extOps) {   // place libre jusqu'à l'ouverture voisine
+        if (q === o || q.axis !== o.axis || q.c !== o.c) continue;
+        const gap = q.a >= o.b ? q.a - o.b : o.a - q.b;
+        sw = Math.min(sw, q.isWin ? gap / 2 - 0.12 : gap - 0.6);
+        if (!q.isWin && gap < 0.8) nearDoor = true;
+      }
+      const f = o.c + o.out * WALL_T / 2, rot = outRot(o.axis, o.out);
+      const at = (p, y) => o.axis === 'x' ? [p, y, f] : [f, y, p];
+      if (sw > 0.24) for (const s of [-1, 1]) pose(D, 'p_shutter', at(s < 0 ? o.a - 0.1 - sw / 2 : o.b + 0.1 + sw / 2, 0.935), rot, col, sw / 0.5);
+      if (i % 2 === 0 && !nearDoor) pose(D, 'p_flowerbox', at((o.a + o.b) / 2, 0.62), rot, null, (o.b - o.a) / 1.5);
+    });
+  }
   // plinthes
   for (const room of rooms) {
     const t = WALL_T / 2;
@@ -383,6 +428,17 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
     B.box(cx - 0.4, WALL_H, cz - 0.4, cx + 0.4, WALL_H + rh + 1.0, cz + 0.4, 'chimney');
     DR.box(0.95, 0.1, 0.95, 0x3a3d42, [cx, WALL_H + rh + 1.05, cz]);
     DR.cyl(0.1, 0.1, 0.4, 0x3a3d42, [cx, WALL_H + rh + 1.3, cz], [0, 0, 0], 10);
+    // lucarnes, antenne et sorties de ventilation ; enseigne sur l'école et le supermarché
+    const long = alongX ? W : Dp, half = alongX ? hd : hw;
+    const onRoof = (t, k) => alongX ? [t * long, WALL_H + rh * (1 - k), -k * half] : [-k * half, WALL_H + rh * (1 - k), t * long];
+    if (home) for (const t of long > 26 ? [-0.38, -0.2, -0.02] : [-0.3, -0.02]) pose(DR, 'p_dormer', onRoof(t, 0.62), alongX ? 0 : Math.PI / 2);
+    pose(DR, 'p_antenna', onRoof(-0.1, 0));
+    for (const t of [0.12, -0.44]) pose(DR, 'p_vent', onRoof(t, 0.3));
+    const front = extDoors.find(d => d.axis === 'x' && d.out < 0);
+    if (!home && front) {
+      const sw = mapKey === 'ecole' ? 1.7 : 3.3;
+      pose(DR, mapKey === 'ecole' ? 'p_sign_ecole' : 'p_sign_market', [Math.max(-W / 2 + sw, Math.min(W / 2 - sw, front.x)), WALL_H + 0.12, -hd + 0.05], 0, { 1: mapKey === 'ecole' ? 0x2e5f8a : 0xc0392b });
+    }
     // panneaux solaires
     if (r() < 0.7) {
       const slopeA = Math.atan2(rh, (alongX ? Dp : W) / 2 + ov);
@@ -410,13 +466,13 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
       const zf = d.z + o * (WALL_T / 2);
       B.box(d.x - w / 2, 0.025, Math.min(zf, zf + o * 1.3), d.x + w / 2, 0.14, Math.max(zf, zf + o * 1.3), 'stone');
       B.box(d.x - w / 2 - 0.2, DOOR_H + 0.25, Math.min(zf, zf + o * 1.4), d.x + w / 2 + 0.2, DOOR_H + 0.35, Math.max(zf, zf + o * 1.4), 'frame');
-      for (const sx of [-1, 1]) { D.box(0.12, 0.25, 0.12, 0x2b2e33, [d.x + sx * (d.w / 2 + 0.3), 1.9, zf + o * 0.08]); glow.box(0.08, 0.15, 0.04, 0xffe2a8, [d.x + sx * (d.w / 2 + 0.3), 1.9, zf + o * 0.15]); }
+      for (const sx of [-1, 1]) { if (!pose(D, 'p_sconce', [d.x + sx * (d.w / 2 + 0.3), 1.9, zf], outRot('x', o))) D.box(0.12, 0.25, 0.12, 0x2b2e33, [d.x + sx * (d.w / 2 + 0.3), 1.9, zf + o * 0.08]); glow.box(0.08, 0.15, 0.04, 0xffe2a8, [d.x + sx * (d.w / 2 + 0.3), 1.9, zf + o * 0.15]); }
       D.box(1.0, 0.02, 0.6, 0x5b4636, [d.x, 0.15, zf + o * 0.5]);
     } else {
       const xf = d.x + o * (WALL_T / 2);
       B.box(Math.min(xf, xf + o * 1.3), 0.025, d.z - w / 2, Math.max(xf, xf + o * 1.3), 0.14, d.z + w / 2, 'stone');
       B.box(Math.min(xf, xf + o * 1.4), DOOR_H + 0.25, d.z - w / 2 - 0.2, Math.max(xf, xf + o * 1.4), DOOR_H + 0.35, d.z + w / 2 + 0.2, 'frame');
-      for (const sz of [-1, 1]) { D.box(0.12, 0.25, 0.12, 0x2b2e33, [xf + o * 0.08, 1.9, d.z + sz * (d.w / 2 + 0.3)]); glow.box(0.04, 0.15, 0.08, 0xffe2a8, [xf + o * 0.15, 1.9, d.z + sz * (d.w / 2 + 0.3)]); }
+      for (const sz of [-1, 1]) { if (!pose(D, 'p_sconce', [xf, 1.9, d.z + sz * (d.w / 2 + 0.3)], outRot('z', o))) D.box(0.12, 0.25, 0.12, 0x2b2e33, [xf + o * 0.08, 1.9, d.z + sz * (d.w / 2 + 0.3)]); glow.box(0.04, 0.15, 0.08, 0xffe2a8, [xf + o * 0.15, 1.9, d.z + sz * (d.w / 2 + 0.3)]); }
       D.box(0.6, 0.02, 1.0, 0x5b4636, [xf + o * 0.5, 0.15, d.z]);
     }
   }
@@ -578,6 +634,7 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
     // ---- école
     board(room) {   // tableau vert au mur
       placeAgainstWall(room, 2.8, 0.12, (rc, dir, cx, cz) => {
+        if (pose(D, 'p_board', [cx, 0.04, cz], ROT[dir])) return;
         const a = along(dir), off = [[0, 0.05], [0.05, 0], [0, -0.05], [-0.05, 0]][dir];
         D.box(a ? 2.8 : 0.04, 1.15, a ? 0.04 : 2.8, 0x2f5a43, [cx + off[0] * 0, 1.55, cz + off[1] * 0]);
         D.box(a ? 2.9 : 0.06, 0.06, a ? 0.08 : 2.9, 0xb9a27a, [cx, 0.95, cz]);
@@ -586,8 +643,10 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
     },
     pupils(room) {  // rangées de tables d'élèves avec chaises
       gridPlace(room, 1.15, 0.55, 0.9, 1.25, (rc, cx, cz) => {
+        if (!pose(D, 'p_pupil', [cx, 0.04, cz])) {
         D.box(1.15, 0.04, 0.55, 0xd9c7a0, [cx, 0.74, cz]);
         for (const sx of [-0.52, 0.52]) for (const sz of [-0.22, 0.22]) D.box(0.04, 0.72, 0.04, 0x55606b, [cx + sx, 0.37, cz + sz]);
+        }
         for (const sx of [-0.3, 0.3]) put(P.chair(0x3d6fa8), cx + sx, cz + 0.55, 0);
         solid(rc.x0, 0, rc.z0, rc.x1, 0.76, rc.z1, { bullet: false });
       });
@@ -598,6 +657,7 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
         const a = along(dir), col = r.pick([0x3d6fa8, 0xc0392b, 0x2e8b57, 0xd4a017]);
         for (let k = 0; k < n; k++) {
           const o = -w / 2 + 0.21 + k * 0.42;
+          if (pose(D, 'p_locker', [a ? cx + o : cx, 0.04, a ? cz : cz + o], ROT[dir], { 1: col })) continue;
           D.box(a ? 0.4 : 0.45, 1.9, a ? 0.45 : 0.4, col, [a ? cx + o : cx, 0.95, a ? cz : cz + o]);
           D.box(a ? 0.06 : 0.47, 0.12, a ? 0.47 : 0.06, 0xdddddd, [a ? cx + o + 0.12 : cx, 1.2, a ? cz : cz + o + 0.12]);
         }
@@ -606,9 +666,11 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
     },
     canteen(room) {  // longues tables avec bancs
       const place = (rc, cx, cz) => {
+        if (!pose(D, 'p_canteen', [cx, 0.04, cz])) {
         D.box(2.4, 0.05, 0.8, 0xe6e1d6, [cx, 0.74, cz]);
         for (const sx of [-1.1, 1.1]) D.box(0.06, 0.72, 0.7, 0x6d747c, [cx + sx, 0.37, cz]);
         for (const sz of [-0.62, 0.62]) { D.box(2.3, 0.05, 0.3, 0x3d6fa8, [cx, 0.44, cz + sz]); D.box(0.05, 0.42, 0.25, 0x6d747c, [cx - 1, 0.21, cz + sz]); D.box(0.05, 0.42, 0.25, 0x6d747c, [cx + 1, 0.21, cz + sz]); }
+        }
         solid(rc.x0, 0, rc.z0 - 0.5, rc.x1, 0.47, rc.z1 + 0.5, { bullet: false });
         solid(rc.x0, 0, rc.z0, rc.x1, 0.77, rc.z1, { bullet: false });
       };
@@ -627,6 +689,7 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
       const cx = (room.x0 + room.x1) / 2, cz = (room.z0 + room.z1) / 2, t = WALL_T / 2;
       const alongXr = room.x1 - room.x0 > room.z1 - room.z0;
       for (const s of [-1, 1]) {
+        if (pose(D, 'p_hoop', alongXr ? [s < 0 ? room.x0 + t : room.x1 - t, 0.04, cz] : [cx, 0.04, s < 0 ? room.z0 + t : room.z1 - t], outRot(alongXr ? 'z' : 'x', -s))) continue;
         if (alongXr) { const x = s < 0 ? room.x0 + t + 0.06 : room.x1 - t - 0.06; D.box(0.05, 1.05, 1.8, 0xf4f4f4, [x, 2.75, cz]); D.cyl(0.23, 0.23, 0.03, 0xe67e22, [x - s * 0.3, 2.35, cz], [0, 0, 0], 16); }
         else { const z = s < 0 ? room.z0 + t + 0.06 : room.z1 - t - 0.06; D.box(1.8, 1.05, 0.05, 0xf4f4f4, [cx, 2.75, z]); D.cyl(0.23, 0.23, 0.03, 0xe67e22, [cx, 2.35, z - s * 0.3], [0, 0, 0], 16); }
       }
@@ -635,7 +698,7 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
     mats(room) {  // tapis de sport empilés (couvert bas)
       for (let k = 0; k < 3; k++) placeFree(room, 2.0, 1.0, (rc, cx, cz) => {
         const h = r.pick([0.3, 0.6, 0.9]);
-        for (let y = 0; y < h - 0.01; y += 0.3) D.box(2.0, 0.28, 1.0, y % 0.6 < 0.1 ? 0x2f6fb5 : 0x3b82c4, [cx, y + 0.14, cz]);
+        for (let y = 0; y < h - 0.01; y += 0.3) { const c = y % 0.6 < 0.1 ? 0x2f6fb5 : 0x3b82c4; if (!pose(D, 'p_mat', [cx, y + 0.02, cz], 0, { 1: c })) D.box(2.0, 0.28, 1.0, c, [cx, y + 0.14, cz]); }
         box(rc, h);
       }, 12, 1.0);
     },
@@ -659,6 +722,13 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
           const cx = (rc.x0 + rc.x1) / 2, cz = (rc.z0 + rc.z1) / 2;
           D.box(alongXr ? len : 0.7, 0.08, alongXr ? 0.7 : len, 0x8a9099, [cx, 0.05, cz]);
           D.box(alongXr ? len : 0.06, 1.75, alongXr ? 0.06 : len, 0x9aa1aa, [cx, 0.9, cz]);
+          if (piece('p_prod0', { 1: cols[0] })) for (const s of [-1, 1]) {   // montants et porte-étiquettes
+            const e = s * (len / 2 + 0.02); D.box(alongXr ? 0.04 : 0.72, 1.8, alongXr ? 0.72 : 0.04, 0x7a818a, alongXr ? [cx + e, 0.91, cz] : [cx, 0.91, cz + e]);
+            for (const y of [0.45, 0.95, 1.45]) {
+              D.box(alongXr ? len : 0.01, 0.05, alongXr ? 0.01 : len, 0xc0392b, alongXr ? [cx, y - 0.005, cz + s * 0.356] : [cx + s * 0.356, y - 0.005, cz]);
+              for (let q = 0.4; q < len - 0.3; q += 0.7) D.box(alongXr ? 0.12 : 0.004, 0.036, alongXr ? 0.004 : 0.12, 0xfaf6ea, alongXr ? [cx - len / 2 + q, y - 0.005, cz + s * 0.364] : [cx + s * 0.364, y - 0.005, cz - len / 2 + q]);
+            }
+          }
           for (const y of [0.45, 0.95, 1.45]) {
             D.box(alongXr ? len : 0.7, 0.03, alongXr ? 0.7 : len, 0xbfc5cc, [cx, y, cz]);
             // produits colorés de chaque côté
@@ -666,6 +736,13 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
             for (let p = 0; p < n; p++) {
               if (r() < 0.12) continue;
               const o = -len / 2 + 0.18 + p * (len - 0.36) / Math.max(1, n - 1), h = r.range(0.18, 0.4), c = cols[Math.floor(r() * cols.length)];
+              // cartons, bouteilles, conserves ou paquets, par groupes de trois
+              const pg = piece('p_prod' + (Math.floor(p / 3) + Math.round(y * 2) + k) % 4, { 1: c });
+              if (pg) {
+                const g = pg.clone(); g.scale(1, h, 1);
+                for (const sd of [-0.18, 0.18]) D.addBuilt(g, alongXr ? [cx + o, y + 0.016, cz + sd] : [cx + sd, y + 0.016, cz + o], alongXr ? 0 : Math.PI / 2);
+                g.dispose(); continue;
+              }
               for (const sd of [-0.18, 0.18]) D.box(alongXr ? 0.28 : 0.26, h, alongXr ? 0.26 : 0.28, c, alongXr ? [cx + o, y + 0.015 + h / 2, cz + sd] : [cx + sd, y + 0.015 + h / 2, cz + o]);
             }
           }
@@ -675,11 +752,13 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
     },
     checkout(room) {  // caisses enregistreuses
       gridPlace(room, 0.8, 2.2, 1.6, 9, (rc, cx, cz) => {
+        if (!pose(D, 'p_checkout', [cx, 0.04, cz])) {
         D.box(0.8, 0.9, 2.2, 0x34495e, [cx, 0.45, cz]);
         D.box(0.5, 0.03, 1.4, 0x222222, [cx, 0.915, cz - 0.3]);
         D.box(0.35, 0.25, 0.3, 0x2c3e50, [cx, 1.05, cz + 0.75]);
         D.box(0.3, 0.2, 0.03, 0x7fdbff, [cx, 1.25, cz + 0.75]);
         D.cyl(0.03, 0.03, 1.2, 0xbdc3c7, [cx, 1.5, cz + 1.0], [0, 0, 0], 6);
+        }
         glow.box(0.25, 0.2, 0.05, 0x2ecc71, [cx, 2.2, cz + 1.0]);
         box(rc, 0.92).mat = 'm';
       }, 1.0);
@@ -688,6 +767,11 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
     fireplace(room) {  // cheminée en pierre
       placeAgainstWall(room, 1.8, 0.5, (rc, dir, cx, cz) => {
         const a = along(dir);
+        if (pose(D, 'p_fireplace', [cx, 0.04, cz], ROT[dir])) {   // flammes au-dessus des bûches
+          for (const [o, h, rr, c] of [[-0.13, 0.26, 0.065, 0xd2480c], [0.02, 0.36, 0.08, 0xc03a08], [0.15, 0.22, 0.06, 0xd2480c]])
+            glow.add(new THREE.ConeGeometry(rr, h, 7), c, [a ? cx + o : cx, 0.27 + h / 2, a ? cz : cz + o]);
+          box(rc, 1.25); return;
+        }
         D.box(a ? 1.8 : 0.5, 1.2, a ? 0.5 : 1.8, 0xb8ad9c, [cx, 0.6, cz]);
         D.box(a ? 2.0 : 0.6, 0.1, a ? 0.6 : 2.0, 0x7a6a55, [cx, 1.25, cz]);
         const f = [[0, 0.26], [0.26, 0], [0, -0.26], [-0.26, 0]][dir];
@@ -821,11 +905,14 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
   const gateX = colX[1] + colW[1] / 2;
   fenceSeg(fx0, fz0 - 0.04, gateX - 1.8, fz0 + 0.04);
   fenceSeg(gateX + 1.8, fz0 - 0.04, fx1, fz0 + 0.04);
-  for (let x = fx0; x <= fx1 + 0.01; x += 2.4) for (const z of [fz0, fz1]) D.box(0.1, 1.35, 0.1, 0x2b2e33, [x, 0.675, z]);
-  for (let z = fz0; z <= fz1 + 0.01; z += 2.4) for (const x of [fx0, fx1]) D.box(0.1, 1.35, 0.1, 0x2b2e33, [x, 0.675, z]);
+  const post = (x, z) => { if (!pose(D, 'p_post', [x, 0, z])) D.box(0.1, 1.35, 0.1, 0x2b2e33, [x, 0.675, z]); };
+  for (let x = fx0; x <= fx1 + 0.01; x += 2.4) for (const z of [fz0, fz1]) post(x, z);
+  for (let z = fz0; z <= fz1 + 0.01; z += 2.4) for (const x of [fx0, fx1]) post(x, z);
   // le portail reste fermé pour le jeu (mur invisible déjà en place)
+  if (!pose(D, 'p_gate', [gateX, 0, fz0 - 0.05])) {
   D.box(3.6, 1.2, 0.06, 0x2b2e33, [gateX, 0.7, fz0 - 0.05]);
   for (let k = 0; k < 12; k++) D.box(0.03, 1.1, 0.07, 0x3a3d42, [gateX - 1.65 + k * 0.3, 0.7, fz0 - 0.05]);
+  }
   // allée pavée vers la porte d'entrée
   B.box(gateX - 1.2, 0, fz0, gateX + 1.2, 0.03, Z0 - 1.4, [null, null, 'path', null, null, null]);
   D.addBuilt(P.mailbox(), [gateX + 2.2, 0, fz0 + 0.5], 0);
@@ -942,13 +1029,13 @@ export function generateMap(mapKey, seed, q = { trees: 200, grass: 1500 }) {
     D.box(1.6, 0.15, 1.2, 0x9a9b9d, [doorX, 0.075, fz + face * 0.6]);
     if (r() < 0.6) { const g = P.car(r.pick([0xecf0f1, 0x2c3e50, 0xc0392b])); D.addBuilt(g, [cx + w / 2 + 2, 0, cz + face * 1.5], 0); g.dispose(); }
     for (let k = 0; k < 2; k++) { const g = P.bush(r, 0.8, true); D.addBuilt(g, [cx + r.range(-w / 2, w / 2), 0, fz + face * 1.4], 0); g.dispose(); }
+    pose(D, 'p_antenna', [cx - w * 0.2, h + Math.min(3.5, d * 0.35), cz]);
     // cheminée
     B.box(cx + w * 0.25 - 0.35, h, cz - 0.35, cx + w * 0.25 + 0.35, h + 3.2, cz + 0.35, 'brick');
   }
 
   // ---------- assemblage
   B.build(group, { roof: roofGroup });
-  const vcMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, metalness: 0.05 });
   const dMesh = new THREE.Mesh(D.build(), vcMat); dMesh.castShadow = !(q.shadow <= 1024); dMesh.receiveShadow = true; group.add(dMesh);
   const drMesh = new THREE.Mesh(DR.build(), vcMat); drMesh.castShadow = true; roofGroup.add(drMesh);
   const glowMat = new THREE.MeshBasicMaterial({ vertexColors: true, color: new THREE.Color(4, 4, 4), toneMapped: false });

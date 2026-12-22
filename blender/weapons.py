@@ -493,7 +493,6 @@ def build_rifle(A, k, o):
     if k == 'lmg' or k == 'lightmg':
         A.add(box(0.045, 0.02, 0.18, 0.005), DARK, 0, (0, 0.13, -0.08))        # capot d'alimentation
         A.add(sweep([(0.0, 0.13, -0.2), (0.0, 0.18, -0.25), (0.0, 0.13, -0.3)], 0.007, 8), DARK, 0)  # poignée de transport
-        A.add(sweep(bezier((0.03, 0.06, -0.12), (0.06, 0.02, -0.15), (0.03, -0.03, -0.17), 8), 0.008, 6), BRASS, 0)  # bande de cartouches
 
 def build_bullpup(A, o):
     mid = OLIVE
@@ -522,14 +521,13 @@ def build_minigun(A, o):
         a = i / 6 * 2 * PI
         x, y = math.cos(a) * 0.04, 0.07 + math.sin(a) * 0.04
         A.add(tube(0.012, abs(mz) - 0.18, 14, 0.002), STL, 0, (x, y, (mz - 0.2) / 2))
-        A.add(tube(0.006, 0.004, 10), BORE, 0, (x, y, mz - 0.019))
+        A.add(tube(0.006, 0.004, 10), BORE, 0, (x, y, mz - 0.0085))
     A.add(tube(0.016, abs(mz) - 0.18, 14), DARK, 0, (0, 0.07, (mz - 0.2) / 2))
     for s in (-1, 1):  # poignées
         A.add(sweep([(s * 0.06, 0.13, 0.0), (s * 0.06, 0.18, -0.05), (s * 0.06, 0.13, -0.12)], 0.009, 8), RUB, 0)
     pistol_grip(A, 0.07, 0.0, 0.2, 0.04, RUB, 0, 0.12)
     trigger(A, 0.03, 0.0, True, 0.014)
     A.add(box(0.1, 0.12, 0.14, 0.012), DARK, 0, (0.11, -0.01, -0.02))                # caisse de munitions
-    A.add(sweep(bezier((0.06, 0.03, -0.06), (0.09, 0.08, -0.09), (0.11, 0.05, -0.03), 8), 0.012, 8), BRASS, 0)
 
 # ------------------------------------------------------------------ tireurs d'élite
 def build_sniper(A, k, o):
@@ -556,7 +554,7 @@ def build_sniper(A, k, o):
     A.add(cyl(0.007, 0.007, 0.065, 10, 0.002), STL, 0, (0.045, 0.085, 0.03), (0, 0, PI / 2 - 0.35))
     A.add(sphere(0.014, 12), DARK, 0, (0.075, 0.075, 0.03))
     # canon cannelé
-    bl = abs(mz) - 0.2
+    bl = abs(mz) - 0.16
     b = cone_z(0.014, 0.019, bl, 18, 0.002)
     fl = [tr(box(0.006, 0.006, bl * 0.6), xform((math.cos(a) * 0.017, math.sin(a) * 0.017, 0))) for a in [i * PI / 3 for i in range(6)]]
     A.add(cut(b, *fl), STL, 0, (0, 0.075, -0.14 - bl / 2))
@@ -653,7 +651,7 @@ def build_melee(A, k, o):
         handle(A, 0.07, 0.1, 0.022, RUB, 3)
         head = slab([(0.03, 0.03), (0.03, -0.03), (-0.03, -0.03), (-0.03, 0.02), (-0.06, 0.12), (-0.035, 0.18), (0.06, 0.18), (0.08, 0.12), (0.035, 0.03)], 0.02, 0.004)
         A.add(head, steel, 0, (0, -0.01, -0.46), (0, 0, 0))
-        A.add(slab([(-0.06, 0.12), (-0.035, 0.18), (0.06, 0.18), (0.08, 0.12), (0.075, 0.17), (-0.04, 0.17)], 0.021, 0.001), 0xeef2f6, 0, (0, -0.01, -0.46))
+        A.add(slab([(-0.0605, 0.12), (-0.036, 0.181), (0.061, 0.181), (0.0805, 0.12), (0.055, 0.163), (-0.031, 0.163)], 0.0206, 0), 0xeef2f6, 0, (0, -0.01, -0.46))
         A.add(box(0.024, 0.06, 0.06, 0.006), DARK, 0, (0, 0.0, -0.46))
     elif sh == 'hammer':
         A.add(cone_z(0.02, 0.024, 0.62, 14, 0.003), DARK, 0, (0, 0, -0.22))
@@ -681,14 +679,532 @@ def build_melee(A, k, o):
         A.add(box(0.028, 0.006, 0.03, 0.002), steel, 0, (0, -0.035, 0.15), (-0.9, 0, 0))
         handle(A, 0.03, 0.16, 0.018, RUB, 4)
 
+# ------------------------------------------------------------------ détails fins (vis, gravures, commandes, accessoires)
+SHELL = 0xa8322c
+WOODS = {0x6b4226, 0x5a3520}
+
+def plate(h, d, s):
+    """fine plaquette plane tournée vers le côté s (gravures, fentes) : 2 triangles au lieu de 12"""
+    bm = bmesh.new()
+    p = [(0, -h / 2, -d / 2), (0, h / 2, -d / 2), (0, h / 2, d / 2), (0, -h / 2, d / 2)]
+    bm.faces.new([bm.verts.new(q) for q in (p if s > 0 else reversed(p))])
+    return bm
+
+def stud(r, h, s):
+    """pointe de diamant (pyramide sans fond) tournée vers le côté s"""
+    bm = bmesh.new()
+    c = [(0, -r, 0), (0, 0, -r), (0, r, 0), (0, 0, r)]
+    vs = [bm.verts.new(q) for q in (c if s > 0 else reversed(c))]
+    t = bm.verts.new((s * h, 0, 0))
+    for i in range(4):
+        bm.faces.new((vs[i], vs[(i + 1) % 4], t))
+    return bm
+
+def head(r, s, seg=8):
+    """tête de vis : flanc et face visible seulement"""
+    return drop(cyl(r, r, 0.004, seg), lambda c: c.y * s < -0.0019)
+
+def drop(bm, pred):
+    bmesh.ops.delete(bm, geom=[f for f in bm.faces if pred(f.calc_center_median())], context='FACES')
+    return bm
+
+def screw(A, x, y, z, r=0.004, col=STL, pin=False):
+    """tête de vis fendue (ou goupille) sur un flanc : x donne le côté et la position de la surface"""
+    s = 1 if x > 0 else -1
+    A.add(head(r, -s), col, 0, (x, y, z), (0, 0, PI / 2))
+    if pin:
+        A.add(plate(r * 0.8, r * 0.8, s), BORE, 0, (x + s * 0.0024, y, z), (PI / 4, 0, 0))
+    else:
+        A.add(plate(r * 0.4, r * 1.7, s), BORE, 0, (x + s * 0.0024, y, z), (0.6 + z * 40, 0, 0))
+
+def pins(A, x, *pts, r=0.0035):
+    """goupilles traversantes : visibles des deux côtés"""
+    for y, z in pts:
+        screw(A, x, y, z, r, STL, True)
+        screw(A, -x, y, z, r, STL, True)
+
+def marks(A, x, y, z, n=8, h=0.0045, col=0x8d949c, lines=1):
+    """marquages gravés : petites barres de hauteurs variées qui évoquent un texte et un numéro de série"""
+    for l in range(lines):
+        for i in range(n):
+            k = (i * 7 + l * 3 + int(abs(z) * 1000)) % 5
+            if k == 4:
+                continue   # espace entre les « mots »
+            hh = h * (1.0 if k % 2 == 0 else 0.62)
+            A.add(plate(hh, 0.0014 if k != 2 else 0.0026, 1 if x > 0 else -1), col, 0, (x + (0.0006 if x > 0 else -0.0006), y - l * h * 1.7 - (h - hh) / 2, z - i * 0.0042))
+
+def sling(A, pos, rot=(0, PI / 2, 0), R=0.011):
+    A.add(torus(R, 0.0022, 14, 5), STL, 0, pos, rot)
+    A.add(cyl(0.004, 0.004, 0.008, 8), DARK, 0, (pos[0], pos[1] + R, pos[2]))
+
+def lamp(A, x, y, z, L=0.085, r=0.013):
+    """lampe tactique : corps moleté, tête évasée, lentille"""
+    A.add(tube(r * 0.8, L, 14, 0.002), RUB, 0, (x, y, z))
+    A.add(cone_z(r * 1.2, r * 0.85, L * 0.3, 16, 0.002), DARK, 0, (x, y, z - L * 0.5))
+    A.add(tube(r * 0.95, 0.003, 14), 0xfff3c4, 0, (x, y, z - L * 0.65 - 0.0005))
+    for i in range(4):
+        A.add(torus(r * 0.82, 0.0012, 14, 4), STL, 0, (x, y, z + L * 0.1 + i * 0.006))
+    A.add(tube(r * 0.5, 0.006, 10, 0.001), SHELL, 0, (x, y, z + L / 2 + 0.002))
+    A.add(box(abs(x) * 0.5 + 0.004, 0.012, 0.022, 0.002), DARK, 0, (x * 0.72, y, z))
+
+def laser(A, x, y, z):
+    A.add(box(0.018, 0.02, 0.05, 0.003), DARK, 0, (x, y, z))
+    A.add(tube(0.004, 0.003, 10), REDDOT, 0, (x, y + 0.003, z - 0.026))
+    screw(A, x + (0.009 if x > 0 else -0.009), y, z + 0.012, 0.003)
+
+def cartridge(A, pos, rot=(0, 0, 0), L=0.04, r=0.005, tip=0xb87333):
+    """cartouche le long de Y : douille, collet, ogive"""
+    A.add(lathe([(0, -L / 2), (r, -L / 2), (r, L * 0.14), (r * 0.62, L * 0.24), (r * 0.62, L * 0.32), (0, L * 0.32)], 10), BRASS, 0, pos, rot)
+    A.add(lathe([(r * 0.56, L * 0.3), (r * 0.5, L * 0.42), (0, L * 0.6)], 8), tip, 0, pos, rot)
+
+def shell12(A, pos, rot=(0, 0, 0), col=SHELL):
+    A.add(cyl(0.0095, 0.0095, 0.042, 12, 0.001), col, 0, (pos[0], pos[1] + 0.008, pos[2]), rot)
+    A.add(cyl(0.0102, 0.0104, 0.014, 12, 0.001), BRASS, 0, (pos[0], pos[1] - 0.018, pos[2]), rot)
+
+def belt(A, p0, p1, p2, n=9, L=0.05):
+    """bande de cartouches le long d'une courbe : cartouches parallèles au canon, reliées par des maillons"""
+    pts = bezier(p0, p1, p2, n - 1)
+    for i, p in enumerate(pts):
+        cartridge(A, p, (-PI / 2, 0, 0), L, 0.0052)
+        A.add(tube(0.0062, 0.008, 8), DARK, 0, (p[0], p[1], p[2] + 0.008))
+
+def grip_checker(A, z, y, ang, w, h=0.1):
+    """quadrillage en pointes de diamant sur les flancs et stries au dos de la poignée"""
+    X = Xf(A, xform((0, y, z), (-ang, 0, 0)))
+    for s in (-1, 1):
+        for i in range(4):
+            for j in range(3):
+                X.add(stud(0.0055, 0.0016, s), 0x44494f, 0, (s * w / 2, -0.033 - i * 0.016, -0.008 + j * 0.011))
+        X.add(cyl(0.0042, 0.0042, 0.003, 10), STL, 0, (s * w / 2, -0.012, 0.012), (0, 0, PI / 2))
+        X.add(box(0.001, 0.0016, 0.007), BORE, 0, (s * (w / 2 + 0.0016), -0.012, 0.012), (0.7, 0, 0))
+    for i in range(6):
+        X.add(box(w * 0.6, 0.003, 0.004, 0.001), RUB, 0, (0, -0.03 - i * h * 0.11, 0.0325))
+
+def det_pistol(A, k, o):
+    L = o.get('len', 1)
+    if k == 'revolver':
+        pins(A, 0.018, (0.082, -0.066), (0.034, 0.004), r=0.003)
+        screw(A, 0.018, 0.045, 0.012, 0.0045)
+        A.add(box(0.006, 0.016, 0.022, 0.002), DARK, 0, (-0.02, 0.066, 0.012))           # poussoir du barillet
+        A.add(tube(0.0045, 0.03, 10, 0.001), STL, 0, (0, 0.058, -0.075 - 0.25 * L * 0.6 * 0.8))  # tige d'éjecteur
+        bl = 0.25 * L * 0.6
+        for i in range(5):                                                                 # évents de la bande
+            A.add(box(0.0128, 0.005, 0.014, 0.001), BORE, 0, (0, 0.0885, -0.095 - i * 0.022))
+        marks(A, -0.0125, 0.077, -0.1, 14)
+        for s in (-1, 1):                                                                  # quadrillage du bois
+            for i in range(5):
+                A.add(box(0.0016, 0.002, 0.034), dk(0x5a3520, 0.55), 0, (s * 0.0202, -0.052 - i * 0.007, 0.034), (0.5, 0, 0))
+        A.add(torus(0.009, 0.002, 12, 5), STL, 0, (0, -0.1, 0.045), (0, PI / 2, 0))
+        A.add(tube(0.0135, 0.006, 20, 0.001), STL, 0, (0, 0.075, -0.07 - bl + 0.004))
+        return
+    if k == 'blaster':
+        for s in (-1, 1):
+            screw(A, s * 0.0255, 0.045, 0.012, 0.004, 0x2a2d33)
+            screw(A, s * 0.0255, 0.045, -0.055, 0.004, 0x2a2d33)
+            A.add(sweep(bezier((s * 0.022, 0.05, -0.02), (s * 0.034, 0.04, -0.07), (s * 0.018, 0.062, -0.1), 8), 0.003, 6), ACC_C, ACC)  # câbles
+            for i in range(3):
+                A.add(box(0.003, 0.004, 0.016, 0.001), 0x2a2d33, 0, (s * 0.0255, 0.083 - i * 0.007, 0.012))
+        for i in range(4):
+            A.add(box(0.03, 0.004, 0.006, 0.001), 0x66e0ff, 0, (0, 0.1055, -0.02 - i * 0.018))
+        marks(A, -0.0262, 0.058, 0.0, 8, col=0x2a2d33)
+        return
+    hw = 0.0225 if k != 'deagle' else 0.025
+    s1 = -0.17 * L if k != 'deagle' else -0.19 * L / 1.3 * 1.25
+    A.add(cyl(0.0045, 0.0045, 0.006, 10, 0.001), STL, 0, (-0.0205, 0.03, -0.012), (0, 0, PI / 2))   # bouton du chargeur
+    A.add(box(0.005, 0.007, 0.024, 0.002), DARK, 0, (-0.0225, 0.046, 0.01), (0.15, 0, 0))            # sûreté
+    A.add(sphere(0.0018, 6), REDDOT, 0, (-0.0235, 0.056, 0.02))
+    pins(A, 0.02, (0.036, -0.045), (0.03, 0.006), r=0.003)
+    A.add(box(0.002, 0.004, 0.032, 0.0008), STL, 0, (hw, 0.0615, -0.012))                           # extracteur
+    A.add(tube(0.0048, 0.018, 12, 0.001), STL, 0, (0, 0.058, s1 + 0.006))                           # tige-guide
+    marks(A, -hw - 0.0001, 0.085, -0.032, 12, 0.005, lines=2)
+    marks(A, 0.0202, 0.042, -0.06, 7, 0.004)
+    grip_checker(A, 0.012, 0.024, 0.22, 0.036)
+    for i in range(4):   # stries du pontet
+        A.add(box(0.012, 0.0022, 0.002), RUB, 0, (0, -0.0065 - i * 0.004, -0.0605))
+    if k == 'compact':
+        A.add(tube(0.006, 0.003, 12), 0xfff3c4, 0, (0, 0.012, s1 + 0.0235))
+    if k == 'silencer':
+        for i in range(12):   # moletage du silencieux
+            a = i / 12 * 2 * PI
+            A.add(box(0.002, 0.002, 0.02), STL, 0, (math.cos(a) * 0.022, 0.075 + math.sin(a) * 0.022, s1 - 0.026), (0, 0, a))
+    if k == 'machpistol':
+        A.add(box(0.004, 0.006, 0.014, 0.001), REDDOT, 0, (-hw, 0.066, 0.02))                       # sélecteur de rafale
+        for i in range(2):
+            A.add(box(0.031, 0.008, 0.006), BORE, 0, (0, 0.066, s1 - 0.006 - i * 0.012))
+
+def det_smg(A, k, o):
+    L = o.get('len', 1)
+    if k == 'p90':
+        for i in range(12):   # cartouches visibles dans le chargeur translucide
+            A.add(tube(0.0028, 0.034, 8), 0xe0b45a, 0, (0, 0.1225, 0.13 - i * 0.021), (0, PI / 2, 0))
+        for s in (-1, 1):
+            screw(A, s * 0.0305, 0.06, 0.13); screw(A, s * 0.0305, 0.06, -0.1)
+            A.add(box(0.004, 0.012, 0.03, 0.002), DARK, 0, (s * 0.031, 0.08, -0.13))
+            for i in range(5):
+                A.add(box(0.002, 0.003, 0.05, 0.0008), RUB, 0, (s * 0.0305, 0.02 + i * 0.008, 0.165))
+        marks(A, -0.0306, 0.045, 0.06, 12, lines=2)
+        sling(A, (0, -0.012, 0.185))
+        return
+    if k == 'vector':
+        for s in (-1, 1):
+            for y, z in ((0.045, 0.03), (0.085, -0.02), (0.085, -0.2), (0.0, -0.09)):
+                screw(A, s * 0.0278, y, z, 0.0042)
+            for i in range(4):
+                A.add(box(0.002, 0.004, 0.03, 0.001), 0x2a2d33, 0, (s * 0.0278, 0.052 + i * 0.009, -0.215), (0.5, 0, 0))
+            A.add(box(0.003, 0.006, 0.018, 0.001), 0x2a2d33, 0, (s * 0.0285, 0.05, 0.005), (0.4, 0, 0))
+            A.add(box(0.003, 0.05, 0.012, 0.001), RUB, 0, (s * 0.0255, 0.065, 0.1))
+        A.add(box(0.002, 0.018, 0.05, 0.001), 0x4a4e55, 0, (0.0278, 0.075, -0.09))
+        marks(A, -0.028, 0.07, -0.04, 14, 0.005, 0x2a2d33, 2)
+        grip_checker(A, 0.02, 0.03, 0.3, 0.036)
+        sling(A, (0, 0.012, 0.2))
+        return
+    if k == 'uzi':
+        pins(A, 0.0255, (0.035, -0.06), (0.035, 0.01))
+        for i in range(8):   # bouton d'armement strié
+            a = i / 8 * 2 * PI
+            A.add(box(0.0016, 0.008, 0.0016), STL, 0, (math.cos(a) * 0.007, 0.111, -0.04 + math.sin(a) * 0.007))
+        A.add(box(0.002, 0.02, 0.055, 0.001), 0x4a4e55, 0, (0.0255, 0.068, -0.1))
+        marks(A, -0.0254, 0.045, -0.02, 14, 0.005, lines=2)
+        for i in range(5):
+            A.add(box(0.041, 0.003, 0.004, 0.001), RUB, 0, (0, 0.0, -0.148 - i * 0.01))
+        A.add(box(0.036, 0.03, 0.006, 0.002), RUB, 0, (0, -0.035, -0.002), (-0.05, 0, 0))            # sûreté de poignée
+        sling(A, (-0.03, 0.06, 0.03), (0, 0, 0))
+        return
+    z1 = -0.25 * L
+    pins(A, 0.0275, (0.03, 0.03), (0.03, -0.055), (0.085, z1 + 0.012))
+    A.add(box(0.004, 0.006, 0.02, 0.0015), DARK, 0, (-0.029, 0.04, 0.012), (0.35, 0, 0))             # sélecteur
+    for i, c in enumerate((0xffffff, REDDOT)):
+        A.add(sphere(0.0016, 6), c, 0, (-0.0277, 0.05 - i * 0.018, 0.022))
+    marks(A, -0.0277, 0.082, -0.05, 14, 0.005, lines=2)
+    A.add(box(0.004, 0.018, 0.01, 0.0015), STL, 0, (-0.019, 0.012, -0.13 * L + 0.03))                # arrêtoir du chargeur
+    A.add(box(0.044, 0.012, 0.055, 0.003), DARK, 0, (0, 0.014, -0.13 * L))                           # puits du chargeur
+    grip_checker(A, 0.025, 0.02, 0.22, 0.038)
+    for s in (-1, 1):
+        A.add(cyl(0.008, 0.008, 0.01, 12, 0.002), DARK, 0, (s * 0.02, 0.074, 0.052), (0, 0, PI / 2))  # charnière de crosse
+        for i in range(3):
+            A.add(box(0.003, 0.004, 0.034, 0.001), RUB, 0, (s * 0.0272, 0.028 + i * 0.007, z1 + 0.08))
+    for i in range(4):
+        A.add(box(0.051, 0.003, 0.004), BORE, 0, (0, 0.015 + i * 0.016, 0.2775))
+    for i in range(3):
+        A.add(torus(0.0122, 0.0016, 16, 5), STL, 0, (0, 0.055, z1 - 0.012 - i * 0.012))
+    sling(A, (0.03, 0.05, 0.045), (0, 0, 0))
+    if k in ('tacsmg', 'heavysmg'):
+        lamp(A, 0.04, 0.045, z1 + 0.07, 0.075, 0.011)
+    else:
+        laser(A, 0.036, 0.05, z1 + 0.05)
+
+def det_shotgun(A, k, o):
+    L = o.get('len', 1)
+    bz = -0.7 * L
+    if k in ('doublebarrel', 'sawedoff'):
+        for s in (-1, 1):
+            screw(A, s * 0.036, 0.075, -0.03, 0.004); screw(A, s * 0.036, 0.072, -0.095, 0.0045)
+            for i in range(5):   # gravure en volutes sur la bascule
+                A.add(torus(0.006 + (i % 2) * 0.003, 0.0008, 12, 4, PI * 1.5), 0xc9ced4, 0, (s * 0.0362, 0.05 + (i % 3 - 1) * 0.007, -0.035 - i * 0.012), (0, PI / 2, 0))
+            for i in range(6):   # quadrillage du devant
+                A.add(box(0.0016, 0.002, 0.05), dk(0x5a3520, 0.55), 0, (s * 0.0252, 0.05 + (i % 2) * 0.004, -0.15 - i * abs(bz) * 0.055), (0.5 if i % 2 else -0.5, 0, 0))
+            A.add(tube(0.0228, 0.01, 20, 0.002), STL, 0, (s * 0.021, 0.085, bz + 0.012))
+        A.add(sweep(bezier((0, -0.004, 0.024), (0, -0.018, 0.03), (0, -0.026, 0.024), 5), 0.0032, 6), DARK, 0)   # deuxième détente
+        if k == 'doublebarrel':
+            sling(A, (0, -0.075, 0.33)); A.add(cyl(0.012, 0.012, 0.054, 14, 0.001), BRASS, 0, (0, 0.0, 0.33), (0, 0, PI / 2))
+        else:   # ruban adhésif enroulé sur la poignée sciée
+            for i in range(4):
+                A.add(box(0.049, 0.013, 0.064, 0.004), 0x3a3a3a if i % 2 else 0x454545, 0, (0, -0.018 - i * 0.012, 0.062 + i * 0.011), (0.75, 0, 0))
+        return
+    pins(A, 0.033, (0.03, 0.02), (0.03, 0.075))
+    A.add(box(0.002, 0.026, 0.072, 0.001), 0x4a4e55, 0, (0.0315, 0.07, -0.02))                      # culasse dans la fenêtre
+    A.add(cyl(0.005, 0.005, 0.022, 10, 0.001), STL, 0, (0.042, 0.07, -0.045), (0, 0, PI / 2))       # levier d'armement
+    A.add(box(0.03, 0.004, 0.075, 0.001), BORE, 0, (0, 0.0145, -0.06))                             # trappe de chargement
+    A.add(box(0.008, 0.008, 0.012, 0.002), SHELL, 0, (0, 0.012, 0.09))                             # sûreté
+    marks(A, -0.0332, 0.088, 0.09, 12, 0.005, lines=1)
+    A.add(tube(0.0275, 0.018, 20, 0.002), DARK, 0, (0, 0.085, -0.14))                              # écrou de canon
+    A.add(tube(0.0268, 0.008, 20, 0.001), DARK, 0, (0, 0.085, bz + 0.0))
+    for i in range(8):   # bouchon du tube-magasin moleté
+        a = i / 8 * 2 * PI
+        A.add(box(0.002, 0.003, 0.016), STL, 0, (math.cos(a) * 0.022, 0.037 + math.sin(a) * 0.022, -0.13 - abs(bz) * 0.72), (0, 0, a))
+    # porte-cartouches latéral (côté gauche)
+    if k != 'autoshotgun':
+        A.add(box(0.006, 0.034, 0.12, 0.002), RUB, 0, (-0.0355, 0.05, 0.0))
+        for i in range(5):
+            shell12(A, (-0.047, 0.052, 0.046 - i * 0.023), col=SHELL if k != 'slug' else 0x2f6b3a)
+            A.add(cyl(0.0112, 0.0112, 0.012, 12), DARK, 0, (-0.047, 0.056, 0.046 - i * 0.023))
+    if k in ('tacshotgun', 'autoshotgun'):
+        grip_checker(A, 0.11, 0.02, 0.3, 0.04)
+        lamp(A, 0.036, 0.04, -0.13 - abs(bz) * 0.55, 0.085, 0.013)
+        sling(A, (0, 0.03, 0.2))
+        for i in range(5):
+            A.add(box(0.057, 0.003, 0.004), BORE, 0, (0, 0.0 + i * 0.018, 0.4135))
+        for s in (-1, 1):
+            for i in range(4):
+                A.add(box(0.003, 0.004, 0.06, 0.001), RUB, 0, (s * 0.0248, 0.048 + i * 0.008, 0.26))
+    else:
+        for s in (-1, 1):   # quadrillage de la crosse
+            for i in range(5):
+                for a in (0.55, -0.55):
+                    A.add(box(0.0016, 0.0018, 0.04), dk(0x6b4226, 0.5), 0, (s * 0.0272, -0.012, 0.16 + i * 0.011), (a - 0.2, 0, 0))
+            screw(A, s * 0.027, 0.02, 0.4, 0.004)
+        sling(A, (0, -0.072, 0.36))
+    sling(A, (0, 0.006, -0.13 - abs(bz) * 0.7))
+
+def det_rifle(A, k, o):
+    L = o.get('len', 1)
+    if k == 'minigun':
+        mz = -0.74 * 1.05
+        for sx in (-1, 1):
+            for y, z in ((0.105, 0.06), (0.105, -0.16), (0.015, 0.06), (0.015, -0.16)):
+                screw(A, sx * 0.061, y, z, 0.006)
+        for i in range(8):
+            a = i / 8 * 2 * PI
+            for z in (-0.217, mz + 0.108):
+                A.add(tube(0.004, 0.005, 6), STL, 0, (math.cos(a) * 0.057, 0.07 + math.sin(a) * 0.057, z))
+        A.add(tube(0.045, 0.04, 20, 0.006), DARK, 0, (0, 0.06, 0.095))                                    # carter du moteur
+        for i in range(6):
+            a = i / 6 * 2 * PI
+            A.add(box(0.004, 0.014, 0.03, 0.001), BORE, 0, (math.cos(a) * 0.043, 0.06 + math.sin(a) * 0.043, 0.098), (0, 0, a + PI / 2))
+        A.add(sweep(bezier((-0.05, 0.02, 0.08), (-0.09, -0.02, 0.02), (-0.058, 0.03, -0.1), 10), 0.006, 8), SHELL, 0)  # câble d'alimentation
+        belt(A, (0.075, 0.075, -0.05), (0.12, 0.13, -0.05), (0.125, 0.045, -0.05), 9)
+        for i in range(3):
+            A.add(box(0.101, 0.004, 0.141, 0.001), RUB, 0, (0.11, -0.05 + i * 0.03, -0.02))
+        marks(A, 0.1605, 0.03, 0.03, 16, 0.009, 0xe0c040, 2)
+        return
+    if k == 'bullpup':
+        for s in (-1, 1):
+            for y, z in ((0.085, 0.28), (0.02, 0.28), (0.085, -0.2), (0.03, 0.02)):
+                screw(A, s * 0.0315, y, z, 0.0045)
+            for i in range(5):
+                A.add(box(0.002, 0.004, 0.05, 0.001), RUB, 0, (s * 0.031, 0.03 + i * 0.011, 0.24))
+            A.add(box(0.003, 0.008, 0.02, 0.001), DARK, 0, (s * 0.032, 0.02, -0.06), (0.4, 0, 0))
+        A.add(box(0.002, 0.024, 0.07, 0.001), 0x4a4e55, 0, (0.0315, 0.08, 0.13))
+        A.add(cyl(0.006, 0.006, 0.02, 10, 0.002), DARK, 0, (-0.036, 0.09, -0.18), (0, 0, PI / 2))
+        marks(A, -0.0315, 0.06, 0.16, 16, 0.006, lines=2)
+        grip_checker(A, -0.08, 0.0, 0.25, 0.038)
+        sling(A, (0, -0.002, 0.27)); laser(A, -0.034, 0.045, -0.27)
+        for i in range(4):
+            A.add(torus(0.0122, 0.0016, 14, 5), DARK, 0, (0, 0.06, -0.36 - i * 0.03))
+        return
+    ak = k == 'ak'
+    mz = -0.74 * L
+    hz0, hz1 = -0.3, -0.56 * L
+    pins(A, 0.027, (0.03, 0.03), (0.03, -0.02), (0.045, 0.062))
+    marks(A, -0.0272, 0.04, -0.07, 14, 0.006, lines=2)
+    marks(A, -0.0292, 0.09, -0.12, 10, 0.005)
+    grip_checker(A, 0.06, 0.008, 0.3, 0.038)
+    if ak:
+        for s in (-1, 1):   # rivets de la boîte de culasse
+            for y, z in ((0.075, 0.07), (0.075, -0.27), (0.09, -0.27), (0.02, -0.07), (0.06, -0.2)):
+                A.add(sphere(0.0045, 8), STL, 0, (s * 0.0285, y, z))
+            for i in range(4):
+                A.add(box(0.0018, 0.0022, abs(hz1 - hz0) * 0.8), dk(0x6b4226, 0.55), 0, (s * 0.0322, 0.043 + i * 0.011, (hz0 + hz1) / 2))
+        A.add(slab([(0.02, 0.0), (0.024, 0.012), (-0.08, 0.02), (-0.09, 0.012)], 0.004, 0.001), DARK, 0, (0.031, 0.056, -0.0))   # grand sélecteur
+        A.add(cyl(0.006, 0.006, 0.028, 10, 0.002), STL, 0, (0.042, 0.088, -0.05), (0, 0, PI / 2))                              # levier d'armement
+        A.add(tube(0.0035, abs(mz - hz1) + 0.08, 8), STL, 0, (0, 0.045, (mz + hz1) / 2 + 0.05))                                # baguette
+        for i in range(5):   # nervures du capot
+            A.add(box(0.05, 0.003, 0.006, 0.001), DARK, 0, (0, 0.1155, 0.0 - i * 0.035))
+        for i in range(4):   # nervures du chargeur courbe
+            t = 0.22 + i * 0.2
+            cz, cy = 2 * (1 - t) * t * -0.012 - t * t * 0.08, -(1 - t) * t * 0.19 - t * t * 0.19   # sur la courbe du chargeur
+            A.add(box(0.0385, 0.003, 0.05, 0.001), DARK, 0, (0, 0.01 + cy, -0.165 + cz), (-0.1 - t * 0.55, 0, 0))
+        A.add(tube(0.0145, 0.012, 14, 0.002), DARK, 0, (0, 0.07, hz1 - 0.008))
+        for s in (-1, 1):
+            screw(A, s * 0.025, 0.02, 0.37, 0.0045)
+    else:
+        A.add(box(0.05, 0.009, 0.016, 0.002), DARK, 0, (0, 0.1, 0.097))                                   # levier d'armement en T
+        A.add(cyl(0.008, 0.008, 0.02, 12, 0.002), DARK, 0, (0.034, 0.088, 0.045), (0, 0.5, PI / 2))         # poussoir d'assistance
+        A.add(box(0.005, 0.014, 0.022, 0.002), DARK, 0, (0.031, 0.08, -0.01))                             # déflecteur
+        A.add(cyl(0.005, 0.005, 0.006, 10, 0.001), STL, 0, (0.029, 0.045, -0.105), (0, 0, PI / 2))          # bouton du chargeur
+        A.add(box(0.004, 0.026, 0.01, 0.002), STL, 0, (-0.029, 0.045, -0.115))                            # arrêtoir de culasse
+        A.add(box(0.004, 0.006, 0.02, 0.0015), DARK, 0, (-0.0292, 0.05, 0.03), (0.4, 0, 0))
+        for i, c in enumerate((0xffffff, REDDOT)):
+            A.add(sphere(0.0016, 6), c, 0, (-0.0272, 0.056 - i * 0.02, 0.042))
+        A.add(tube(0.036, 0.012, 8, 0.002), DARK, 0, (0, 0.07, hz0 - 0.004), (0, 0, PI / 8))               # écrou du garde-main
+        A.add(box(0.044, 0.014, 0.076, 0.004), DARK if k != 'burst' else 0x7a6444, 0, (0, 0.002, -0.17))   # évasement du puits
+        for s in (-1, 1):
+            for i in range(3):
+                screw(A, s * 0.0325, 0.07, hz0 - 0.02 - i * 0.045, 0.0032)
+        for i in range(3):
+            A.add(torus(0.0124, 0.0016, 14, 5), DARK, 0, (0, 0.07, hz1 - 0.05 - i * 0.02))
+        if k in ('m4', 'stealthar', 'battle'):
+            lamp(A, 0.05, 0.075, hz1 + 0.05, 0.085, 0.012)
+        elif k in ('burst', 'marksman', 'rifle', 'lightmg'):
+            laser(A, 0.045, 0.078, hz1 + 0.06)
+        if k in ('m4', 'rifle', 'burst', 'stealthar'):
+            A.add(tube(0.021, 0.01, 12, 0.002), DARK, 0, (0, 0.085, 0.098))                               # écrou crénelé
+            for i in range(4):
+                A.add(tube(0.004, 0.0525, 10), BORE, 0, (0, 0.043, 0.2 + i * 0.03), (0, PI / 2, 0)) if i > 1 else None
+            for i in range(5):
+                A.add(box(0.055, 0.003, 0.004), BORE, 0, (0, 0.015 + i * 0.02, 0.3795))
+        else:
+            for s in (-1, 1):
+                A.add(box(0.002, 0.03, 0.12, 0.001), dk(mid_col(o), 0.6), 0, (s * 0.027, 0.06, 0.24))
+                screw(A, s * 0.027, 0.09, 0.33, 0.004); screw(A, s * 0.027, 0.03, 0.33, 0.004)
+    if k in ('lmg', 'lightmg'):
+        belt(A, (0.03, 0.105, -0.13), (0.085, 0.08, -0.14), (0.045, -0.01, -0.15), 10)
+        pins(A, 0.0228, (0.13, -0.005), (0.13, -0.155), r=0.003)
+        for i in range(5):
+            A.add(box(0.036, 0.003, 0.012, 0.001), BORE, 0, (0, 0.1405, -0.02 - i * 0.025))
+        for i in range(8):
+            a = i / 8 * 2 * PI
+            A.add(box(0.0745, 0.02, 0.004, 0.001), RUB, 0, (0, -0.06 + math.sin(a) * 0.064, -0.17 + math.cos(a) * 0.064), (-a, 0, 0))
+    sling(A, (-0.0, 0.025 if ak else 0.022, hz1 + 0.03 if not ak else hz1 + 0.02))
+    sling(A, (0, -0.045 if ak else 0.0 if k not in ('m4', 'rifle', 'burst', 'stealthar') else -0.008, 0.33))
+
+def mid_col(o):
+    return o.get('body', 0x34383e)
+
+def det_sniper(A, k, o):
+    L = o.get('len', 1)
+    if k == 'railgun':
+        for s in (-1, 1):
+            for y, z in ((0.1, 0.3), (0.03, 0.3), (0.09, -0.02), (0.03, -0.27)):
+                screw(A, s * 0.0345, y, z, 0.0055, 0x2a2d33)
+            A.add(sweep(bezier((s * 0.03, 0.02, -0.14), (s * 0.06, 0.0, -0.3), (s * 0.03, 0.045, -0.46), 12), 0.005, 8), 0x2a2d33, 0)   # câbles
+            for i in range(6):
+                A.add(box(0.003, 0.005, 0.03, 0.001), 0x2a2d33, 0, (s * 0.0345, 0.035 + i * 0.011, 0.2), (0.4, 0, 0))
+            for i in range(4):
+                A.add(box(0.002, 0.01, 0.012, 0.001), 0x66e0ff, 0, (s * 0.0348, 0.075, 0.12 - i * 0.02))
+        marks(A, -0.0352, 0.055, 0.12, 18, 0.007, 0x2a2d33, 2)
+        return
+    mz = -1.04 * L
+    wood = k in ('sniper', 'hunting')
+    for s in (-1, 1):
+        screw(A, s * 0.029, 0.03, -0.1, 0.005); screw(A, s * 0.029, 0.02, 0.0, 0.004)
+        if wood:   # quadrillage de la poignée et du fût
+            for i in range(6):
+                for a in (0.6, -0.6):
+                    A.add(box(0.0016, 0.0018, 0.045), dk(0x6b4226, 0.5), 0, (s * 0.029, 0.04, -0.17 - i * 0.014), (a, 0, 0))
+        else:
+            for i in range(4):
+                A.add(box(0.002, 0.012, 0.03, 0.001), BORE, 0, (s * 0.029, 0.04, -0.19 - i * 0.045 * L), (0.35, 0, 0))
+        for i in range(4):
+            A.add(box(0.0652, 0.003, 0.004), BORE, 0, (0, -0.05 + i * 0.032, 0.4025)) if s > 0 else None
+    # porte-cartouches de crosse
+    A.add(box(0.06, 0.05, 0.1, 0.005), RUB, 0, (0, 0.022, 0.275))
+    for i in range(5):
+        cartridge(A, (0.034, 0.022, 0.312 - i * 0.0185), L=0.062, r=0.0062)
+        A.add(box(0.008, 0.014, 0.015, 0.003), DARK, 0, (0.0335, 0.012, 0.312 - i * 0.0185))
+    # culasse mobile : corps, filetage, gravures
+    A.add(tube(0.019, 0.05, 18, 0.003), STL, 0, (0, 0.085, 0.08))
+    A.add(tube(0.012, 0.014, 14, 0.002), DARK, 0, (0, 0.085, 0.109))
+    A.add(box(0.004, 0.012, 0.018, 0.0015), SHELL if k == 'hunting' else DARK, 0, (0.021, 0.095, 0.07))
+    marks(A, -0.0262, 0.09, 0.02, 12, 0.005, lines=1)
+    marks(A, -0.0292, 0.052, -0.02, 10, 0.004) if not wood else None
+    rail(A, 0.03, -0.19, 0.126, 0.03)
+    for dz in (-0.25, 0.22):   # vis des colliers de lunette
+        zz = -0.11 + dz * (0.32 if k != 'heavysniper' else 0.36)
+        for s in (-1, 1):
+            screw(A, s * 0.0105, 0.133, zz, 0.0036)
+    for i in range(10):   # bague de grossissement striée
+        a = i / 10 * 2 * PI
+        A.add(box(0.003, 0.003, 0.02), STL, 0, (math.cos(a) * 0.0285, 0.17 + math.sin(a) * 0.0285, -0.02), (0, 0, a))
+    A.add(tube(0.021, 0.02, 18, 0.003), DARK, 0, (0, 0.075, -0.155))
+    sling(A, (0, -0.052, 0.33))
+    sling(A, (0, 0.012, -0.33 * L))
+    if k in ('heavysniper', 'semisniper', 'dmr', 'silentsniper'):
+        A.add(sweep([(0, -0.004, -0.025), (0, -0.02, -0.022), (0, -0.026, -0.018)], 0.0035, 6), STL, 0)      # levier du chargeur
+        for i in range(3):
+            A.add(box(0.0415, 0.003, 0.06, 0.001), DARK, 0, (0, -0.02 - i * 0.017, -0.07))
+    if k == 'heavysniper':
+        A.add(sweep([(0.0, 0.1, -0.2), (0.03, 0.12, -0.2), (0.05, 0.115, -0.22), (0.05, 0.115, -0.31), (0.03, 0.1, -0.33), (0, 0.088, -0.33)], 0.006, 8), DARK, 0)  # poignée de transport
+    if k == 'silentsniper':   # toile de camouflage enroulée
+        for i in range(7):
+            A.add(torus(0.0205, 0.004, 14, 5), 0x8a7a55 if i % 2 else 0x6d6a45, 0, (0, 0.075, -0.45 - i * 0.05), (0.25 if i % 2 else -0.25, 0, 0))
+
+def det_melee(A, k, o):
+    sh = o['shape']
+    if sh == 'knife':
+        for s in (-1, 1):
+            A.add(box(0.001, 0.006, 0.12, 0.0004), 0x8d949c, 0, (s * 0.0034, 0.008, -0.12))                 # gouttière
+            marks(A, s * 0.0037, -0.004, -0.05, 7, 0.004, 0x5a6068)
+        A.add(cyl(0.015, 0.018, 0.012, 14, 0.003), STL, 0, (0, 0, 0.1), (PI / 2, 0, 0))
+        A.add(torus(0.007, 0.0018, 12, 5), STL, 0, (0, 0, 0.112), (0, PI / 2, 0))
+        A.add(sweep(bezier((0, -0.004, 0.116), (0.012, -0.05, 0.12), (0.004, -0.09, 0.1), 8), 0.0025, 6), ACC_C, ACC)   # dragonne
+        for x in (-0.028, 0.028):
+            A.add(sphere(0.008, 8), STL, 0, (0, x * 1.0, -0.035))
+    elif sh == 'machete':
+        for s in (-1, 1):
+            A.add(box(0.001, 0.005, 0.3, 0.0004), 0x8d949c, 0, (s * 0.003, 0.034, -0.24), (0.035, 0, 0))
+            marks(A, s * 0.0032, 0.012, -0.08, 9, 0.006, 0x5a6068)
+            for i in range(4):
+                A.add(box(0.001, 0.001, 0.02 + i * 0.006), 0x8a9098, 0, (s * 0.0031, -0.002 - i * 0.004, -0.2 - i * 0.055), (0.5 - i * 0.3, 0, 0))
+        A.add(tube(0.004, 0.0075, 10), BORE, 0, (0, 0.036, -0.47), (0, PI / 2, 0))
+        A.add(sweep(bezier((0, -0.01, 0.095), (0.02, -0.06, 0.11), (0.0, -0.1, 0.08), 8), 0.003, 6), 0x5a4a30, 0)
+    elif sh == 'katana':
+        for s in (-1, 1):
+            pts = []
+            for i in range(17):   # ligne de trempe ondulée
+                t = i / 16
+                pts.append((s * 0.004, 0.012 + 0.03 * t * t - 0.004 + 0.0022 * math.sin(i * 2.4), -0.125 - t * 0.6))
+            A.add(sweep(pts, 0.0011, 4), 0xf4f8fb, 0)
+            A.add(sphere(0.006, 8, (0.5, 0.7, 2)), 0xc9a43a, 0, (s * 0.0185, 0, 0.05))
+        A.add(box(0.012, 0.034, 0.026, 0.002), 0xc9a43a, 0, (0, 0.013, -0.108))                            # habaki
+        for s in (-1, 1):
+            A.add(torus(0.008, 0.0018, 12, 5), 0x8a6a1a, 0, (s * 0.024, 0, -0.0965))
+        A.add(torus(0.02, 0.0025, 16, 5), 0xc9a43a, 0, (0, 0, -0.07))
+        A.add(sweep(bezier((0, -0.016, 0.16), (0.02, -0.06, 0.17), (0.01, -0.12, 0.14), 8), 0.003, 6), ACC_C, ACC)
+    elif sh == 'bat':
+        for z in (-0.26, -0.3, -0.57):
+            A.add(torus(0.0315 + (0.0 if z > -0.28 else 0.002 if z > -0.4 else 0.0105), 0.0016, 24, 5), 0x3c2414, 0, (0, 0, z))
+        for i in range(7):   # clous plantés
+            a = i * 2.4
+            z = -0.46 - (i % 4) * 0.032
+            d = (math.cos(a), math.sin(a))
+            A.add(cyl(0.0014, 0.0014, 0.024, 6), STL, 0, (d[0] * 0.05, d[1] * 0.05, z), (0, 0, a - PI / 2))
+            A.add(cyl(0.0042, 0.0042, 0.0016, 8), STL, 0, (d[0] * 0.062, d[1] * 0.062, z), (0, 0, a - PI / 2))
+    elif sh == 'axe':
+        for s in (-1, 1):
+            for z in (-0.445, -0.475):
+                screw(A, s * 0.0122, 0.005, z, 0.0045)
+            A.add(box(0.001, 0.05, 0.004), 0x5a6068, 0, (s * 0.0102, 0.08, -0.455))
+            A.add(box(0.001, 0.05, 0.004), 0x5a6068, 0, (s * 0.0102, 0.08, -0.465))
+        A.add(box(0.012, 0.012, 0.03, 0.002), STL, 0, (0, 0.0, -0.5))
+        for i in range(5):
+            A.add(torus(0.0215, 0.003, 14, 5), 0x4a3a28, 0, (0, -0.004, -0.36 - i * 0.007))
+        A.add(torus(0.009, 0.002, 12, 5), STL, 0, (0, 0, 0.13), (0, PI / 2, 0))
+    elif sh == 'hammer':
+        for sx in (-1, 1):
+            for z in (-0.44, -0.62):
+                for y in (-0.036, 0.036):
+                    screw(A, sx * 0.0505, y, z, 0.006)
+            for i in range(3):
+                A.add(box(0.002, 0.05, 0.006, 0.001), BORE, 0, (sx * 0.045, 0, -0.5 - i * 0.03))
+        for i in range(3):
+            A.add(torus(0.0235, 0.003, 16, 5), STL, 0, (0, 0, -0.38 - i * 0.014))
+        A.add(cyl(0.022, 0.026, 0.018, 14, 0.004), STL, 0, (0, 0, 0.138), (PI / 2, 0, 0))
+    elif sh == 'pan':
+        for x in (-0.013, 0.013):
+            A.add(sphere(0.0055, 8, (1, 0.6, 1)), STL, 0, (x, -0.006, -0.158))
+        A.add(box(0.04, 0.006, 0.03, 0.002), STL, 0, (0, 0.006, -0.142), (0.3, 0, 0))
+        A.add(torus(0.009, 0.0025, 14, 6), STL, 0, (0, 0, 0.118), (PI / 2, 0, 0))
+        A.add(torus(0.1325, 0.003, 36, 6), 0x3f3f3f, 0, (0, 0.019, -0.27), (PI / 2, 0, 0))
+        for i in range(5):   # rayures
+            A.add(box(0.05, 0.0006, 0.0012), 0x5a5a5a, 0, (0.02 * (i - 2), -0.0094, -0.25 - i * 0.012), (0, i * 0.7, 0))
+    elif sh == 'crowbar':
+        for i in range(6):   # peinture écaillée
+            A.add(box(0.012, 0.0012, 0.012 + (i % 3) * 0.008, 0.0004), STL, 0, (0.0, 0.0122 if i % 2 else -0.0122, -0.12 - i * 0.052), (0, 0.2 * i, 0))
+        A.add(box(0.005, 0.009, 0.022), BORE, 0, (0, 0.083, -0.488), (0.4, 0, 0))
+        A.add(box(0.005, 0.009, 0.02), BORE, 0, (0, -0.036, 0.156), (-0.9, 0, 0))
+
+DETAIL = {'pistol': det_pistol, 'smg': det_smg, 'shotgun': det_shotgun, 'rifle': det_rifle, 'lmg': det_rifle, 'sniper': det_sniper, 'melee': det_melee}
+
+class Gun(Asset):
+    """arme : arêtes usées partout, veines sur les pièces en bois"""
+    def add(self, shape, color=0x888888, role=0, *a, **kw):
+        if role == 0 and color in WOODS:
+            kw.setdefault('grain', (0.45, (90, 90, 9)))
+        return super().add(shape, color, role, *a, **kw)
+
 BUILD = {'pistol': build_pistol, 'smg': build_smg, 'shotgun': build_shotgun, 'rifle': build_rifle, 'lmg': build_rifle, 'sniper': build_sniper, 'melee': build_melee}
 
 def nade(A, t):
     col = {'frag': 0x5f7a3a, 'impact': 0xff6a2b, 'smoke': 0x9aa3ad}[t]
     if t == 'frag':
         b = sphere(0.06, 20, (1, 1.15, 1))
-        grid = [tr(box(0.2, 0.004, 0.2), xform((0, -0.05 + i * 0.025, 0))) for i in range(5)] + [tr(box(0.004, 0.2, 0.2), xform((0, 0, 0), (0, a, 0))) for a in (0, PI / 4, PI / 2, 3 * PI / 4)]
-        A.add(cut(b, *grid), col, 0)
+        # une découpe à la fois : des plaques qui se croisent dans un même booléen effaçaient tout le corps
+        b = cut(b, *[tr(box(0.2, 0.004, 0.2), xform((0, -0.05 + i * 0.025, 0))) for i in range(5)])
+        for a in (0, PI / 4, PI / 2, 3 * PI / 4):
+            b = cut(b, tr(box(0.004, 0.2, 0.2), xform((0, 0, 0), (0, a, 0))))
+        A.add(b, col, 0)
+        A.add(sphere(0.056, 16, (1, 1.15, 1)), dk(col, 0.45), 0)   # noyau visible dans les rainures
     else:
         A.add(cyl(0.045, 0.045, 0.13, 20, 0.006), col, 0)
         A.add(cyl(0.046, 0.046, 0.025, 20, 0.002), 0xffffff if t == 'smoke' else 0xffd54a, 0, (0, 0.02, 0))
@@ -699,13 +1215,27 @@ def nade(A, t):
     A.add(sweep(bezier((0, 0.09, 0.005), (0, 0.1, 0.04), (0, 0.02, 0.06), 8), 0.005, 4), 0x2a2d30, 0, scale=(3, 1, 1))
     A.add(torus(0.016, 0.003, 16, 6), 0x9aa0a8, 0, (0.032, 0.09, 0), (0, PI / 2, 0))
     A.add(cyl(0.003, 0.003, 0.02, 6), 0x9aa0a8, 0, (0.018, 0.09, 0), (0, 0, PI / 2))
+    A.add(cyl(0.012, 0.016, 0.012, 14, 0.002), 0x7d838c, 0, (0, 0.097, 0))
+    A.add(sweep([(-0.02, 0.09, 0), (-0.026, 0.094, 0.004), (-0.026, 0.086, -0.004)], 0.0015, 5), 0x9aa0a8, 0)   # goupille fendue
+    for i in range(10):   # filetage strié du bouchon
+        a = i / 10 * 2 * PI
+        A.add(box(0.002, 0.02, 0.003), 0x7d838c, 0, (math.cos(a) * 0.0238, 0.074, math.sin(a) * 0.0238), (0, -a, 0))
+    if t != 'frag':
+        for y in (-0.055, 0.052):
+            A.add(torus(0.0455, 0.0022, 24, 5), dk(col, 0.6), 0, (0, y, 0), (PI / 2, 0, 0))
+        for i in range(7):
+            a = -0.5 + i * 0.16
+            A.add(box(0.004, 0.014 if i % 3 else 0.008, 0.0012), DARK, 0, (math.sin(a) * 0.0452, -0.02, math.cos(a) * 0.0452), (0, a, 0))
+    else:
+        A.add(torus(0.03, 0.003, 20, 5), 0xd8b030, 0, (0, 0.06, 0), (PI / 2, 0, 0))
 
 def build_all():
     for k, t, o in DEFS:
-        A = Asset('w_' + k, ao_dist=0.06)
+        A = Gun('w_' + k, ao_dist=0.06, wear=0.55 if t != 'melee' else 0.3)
         BUILD[t](A, k, o)
+        DETAIL[t](A, k, o)
     for t in ('frag', 'impact', 'smoke'):
-        nade(Asset('n_' + t, ao_dist=0.05), t)
+        nade(Asset('n_' + t, ao_dist=0.05, wear=0.5), t)
 
 if __name__ == '__main__':
     import sys, os

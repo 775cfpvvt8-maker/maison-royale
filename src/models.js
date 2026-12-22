@@ -1,6 +1,7 @@
 // Modèles détaillés faits dans Blender (dossier blender/ du dépôt, exportés en .glb dans public/models/).
 // Chaque sommet porte une couleur, un rôle (0 = couleur fixe, 1, 2, … = couleur choisie par le jeu)
-// et une occlusion ambiante calculée par Blender. Si un fichier manque ou ne charge pas,
+// et une occlusion ambiante calculée par Blender (plus, sur certains modèles, l'usure des arêtes : _WEAR).
+// Si un fichier manque ou ne charge pas,
 // le jeu garde ses modèles construits en code.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -28,7 +29,7 @@ function grab(geo, name, mw) {
   }
   RAW.set(name, {
     pos, nor, col: read(a._col || a.color, 3),
-    role: read(a._role, 1), ao: read(a._ao, 1),
+    role: read(a._role, 1), ao: read(a._ao, 1), wear: read(a._wear, 1),
     index: geo.index ? Uint32Array.from(geo.index.array) : null,
   });
   geo.dispose();
@@ -66,7 +67,9 @@ export function modelGeo(name, roles = {}, aoK = 1) {
     let cr = R.col[i * 3], cg = R.col[i * 3 + 1], cb = R.col[i * 3 + 2];
     if (r && rc[r]) { cr = rc[r].r; cg = rc[r].g; cb = rc[r].b; }
     const ao = R.ao ? 1 - (1 - Math.min(1, R.ao[i] * 1.08)) * aoK : 1;
-    col[i * 3] = cr * ao; col[i * 3 + 1] = cg * ao; col[i * 3 + 2] = cb * ao;
+    // arêtes usées : éclaircies (en proportion de la couleur, plus un léger reflet)
+    const w = R.wear ? R.wear[i] : 0, k = ao * (1 + w * 0.9), l = w * 0.05;
+    col[i * 3] = Math.min(1, cr * k + l); col[i * 3 + 1] = Math.min(1, cg * k + l); col[i * 3 + 2] = Math.min(1, cb * k + l);
   }
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
   g.setIndex(new THREE.BufferAttribute(R.index ? R.index.slice() : Uint32Array.from({ length: n }, (_, i) => i), 1));

@@ -6,6 +6,8 @@ import math, random
 from lib import *
 import bmesh
 import characters as CH
+import maison
+from maison import Meuble as Asset   # arêtes patinées et veines du bois
 
 PI = math.pi
 OAK, WALNUT, WHITE, BLACK, STEEL, GOLD = 0xb3834f, 0x6b4a2e, 0xf1f0ec, 0x1b1c1f, 0xb9bec4, 0xc8a24a
@@ -459,8 +461,8 @@ def car():
     cabin = slab([(-0.9, 0.9), (-0.25, 1.4), (1.05, 1.42), (1.45, 0.92)], 1.6, 0.1, 3)
     A.add(cabin, 0xc0392b, MAIN)
     # vitres légèrement en retrait
-    A.add(slab([(-0.82, 0.95), (-0.24, 1.36), (-0.12, 1.36), (-0.7, 0.95)], 1.5, 0.01), glass, 0)
-    A.add(slab([(1.32, 0.95), (1.02, 1.37), (0.92, 1.37), (1.2, 0.95)], 1.5, 0.01), glass, 0)
+    A.add(slab([(-0.803, 0.99), (-0.336, 1.35), (-0.3, 1.31), (-0.767, 0.95)], 1.38, 0.004, 1), glass, 0)
+    A.add(slab([(1.392, 1.008), (1.122, 1.345), (1.08, 1.31), (1.35, 0.973)], 1.38, 0.004, 1), glass, 0)
     for s in (-1, 1):
         A.add(slab([(-0.65, 0.98), (-0.2, 1.33), (0.35, 1.33), (0.35, 0.98)], 0.02, 0.005), glass, 0, (s * 0.795, 0, 0))
         A.add(slab([(0.42, 0.98), (0.42, 1.33), (0.98, 1.33), (1.25, 0.98)], 0.02, 0.005), glass, 0, (s * 0.795, 0, 0))
@@ -579,6 +581,8 @@ def build_all():
     sofa(); coffee_table(); tv_unit(); bookshelf(0); bookshelf(1); bed(); nightstand(); wardrobe(); kitchen(); fridge()
     dining_table(); chair(); bathtub(); toilet(); vanity(); desk(); office_chair(); pool_table(); arcade(); crate(); barrel()
     plant(False); plant(True); floor_lamp(); car(); pickups()
+    maison.furnish()       # détails ajoutés au mobilier
+    maison.build_house()   # maison, carte, stations zombies
 
 if __name__ == '__main__':
     import sys, os

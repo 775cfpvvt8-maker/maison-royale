@@ -38,12 +38,15 @@ export class Character {
     const boot = 0x1c1a18, sole = 0x0d0d0d, glove = 0x22252a, strap = 0x2a2a2a, metal = 0x8a8f96;
     const rh = Math.floor(rnd() * 6), hairStyle = hat >= 0 ? hat : rh;  // couvre-chef choisi, sinon au hasard
     const hasPads = rnd() < 0.6, hasPack = rnd() < 0.75;
+    // accessoire du visage : barbe, lunettes, casque audio, écharpe, demi-masque ou rien (-1)
+    // tiré en dernier pour que tout le reste du personnage soit inchangé
+    let acc = Math.floor(rnd() * 8); if (acc > 4 || (acc === 2 && hairStyle === 3)) acc = -1;
 
     this.root = new THREE.Group();
     this.body = new THREE.Group();
     this.root.add(this.body);
     if (hasModel('c_torso')) {   // modèle détaillé fait dans Blender (blender/characters.py)
-      this._blender({ skin, hairC, shirt, pants, vest, hairStyle, hasPads, hasPack });
+      this._blender({ skin, hairC, shirt, pants, vest, hairStyle, hasPads, hasPack, acc });
       this._finish();
       return;
     }
@@ -228,7 +231,7 @@ export class Character {
     this.spine = new THREE.Group(); this.spine.position.y = 0.98; this.body.add(this.spine);
     put(part('c_torso', c.hasPack && 'c_pack'), this.spine);
     this.head = new THREE.Group(); this.head.position.y = 0.72; this.spine.add(this.head);
-    put(part('c_head', hasModel('c_hair' + c.hairStyle) ? 'c_hair' + c.hairStyle : 'c_hair0'), this.head);
+    put(part('c_head', hasModel('c_hair' + c.hairStyle) ? 'c_hair' + c.hairStyle : 'c_hair0', hasModel('c_acc' + c.acc) && 'c_acc' + c.acc), this.head);
     this.arms = [];
     for (const side of [-1, 1]) {
       const shoulder = new THREE.Group(); shoulder.position.set(side * 0.25, 0.46, 0); this.spine.add(shoulder);

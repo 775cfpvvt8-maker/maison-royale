@@ -4,7 +4,7 @@
 # (0 = couleur fixe, 1, 2, … = couleur choisie par le jeu : teinte de l'arme, peau, vêtements…)
 # et une occlusion ambiante calculée par Cycles (ombres de contact dans les creux).
 import bpy, bmesh, math
-from mathutils import Matrix, Vector
+from mathutils import Matrix, Vector, noise
 
 # ------------------------------------------------------------------ couleurs
 def lin(h):
@@ -293,19 +293,41 @@ def set_col(me):
     me.color_attributes.active_color_index = i
     me.color_attributes.render_color_index = i
 
+def edge_wear(bm, strength):
+    """attribut _WEAR : 1 sur l'arête médiane des chanfreins convexes (angles de 28 à 65°), avec un bruit irrégulier.
+    Le jeu éclaircit la couleur à ces endroits (src/models.js), y compris pour les teintes choisies par le jeu."""
+    lay = bm.verts.layers.float.new('_WEAR')
+    lo, hi = math.radians(28), math.radians(65)
+    for v in bm.verts:
+        n = sum(1 for e in v.link_edges if len(e.link_faces) == 2 and lo <= e.calc_face_angle_signed(0.0) <= hi)
+        if n >= 2:
+            k = 0.65 + 0.7 * noise.noise(v.co * 23.0)
+            v[lay] = min(1.0, max(0.0, k)) * strength
+
+class Xf:
+    """ajoute des formes à un asset en leur appliquant d'abord une transformation commune"""
+    def __init__(self, A, m):
+        self.A, self.m = A, m
+    def add(self, shape, color=0x888888, role=0, pos=(0, 0, 0), rot=(0, 0, 0), scale=1, grain=None):
+        tr(shape, xform(pos, rot, scale))
+        tr(shape, self.m)
+        return self.A.add(shape, color, role, grain=grain)
+
 # ------------------------------------------------------------------ asset : maillage final coloré
 ALL = []
 
 class Asset:
-    def __init__(self, name, ao_dist=0.25, ao_strength=1.0):
+    def __init__(self, name, ao_dist=0.25, ao_strength=1.0, wear=0.0):
         self.name = name
+        self.wear = wear   # usure des arêtes (0 = aucune) : éclaircit les chanfreins, comme du métal ou du bois patiné
         self.bm = bmesh.new()
         self.col = self.bm.verts.layers.float_color.new('Col')
         self.role = self.bm.verts.layers.float.new('_ROLE')
         self.ao_dist = ao_dist
         ALL.append(self)
 
-    def add(self, shape, color=0x888888, role=0, pos=(0, 0, 0), rot=(0, 0, 0), scale=1, keep=False):
+    def add(self, shape, color=0x888888, role=0, pos=(0, 0, 0), rot=(0, 0, 0), scale=1, keep=False, grain=None):
+        """grain=(force, (fx, fy, fz)) : nuance la couleur par sommet (veines du bois, pierre, terre) ; fréquences par axe"""
         src = shape.copy() if keep else shape
         tr(src, xform(pos, rot, scale))
         n0 = len(self.bm.verts)
@@ -323,6 +345,12 @@ class Asset:
             v = self.bm.verts[i]
             v[self.col] = c
             v[self.role] = role / 16.0   # rôle / 16 : reste dans [0, 1] pour la quantification
+        if grain:
+            amt, (fx, fy, fz) = grain
+            for i in range(n0, len(self.bm.verts)):
+                v = self.bm.verts[i]
+                k = 1 + amt * noise.noise(Vector((v.co.x * fx + n0 * 0.37, v.co.y * fy, v.co.z * fz)))
+                v[self.col] = tuple(min(1.0, max(0.0, x * k)) for x in c[:3]) + (1.0,)
         return self
 
     def mirror(self, shape, color=0x888888, role=0, pos=(0, 0, 0), rot=(0, 0, 0), scale=1):
@@ -339,6 +367,8 @@ class Asset:
         bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-6)
         for f in bm.faces:
             f.smooth = True
+        if self.wear > 0:
+            edge_wear(bm, self.wear)
         me = bpy.data.meshes.new(self.name)
         bm.to_mesh(me)
         bm.free()
@@ -393,6 +423,36 @@ def bake_ao(samples=48):
         set_col(me)
         ob.location = (0, 0, 0)
 
+def preview():
+    """matériau d'aperçu pour les .blend : couleur par sommet x occlusion + usure, comme dans le jeu"""
+    mat = bpy.data.materials.new('apercu')
+    if mat.node_tree is None:
+        mat.use_nodes = True
+    nt = mat.node_tree
+    bsdf = next(n for n in nt.nodes if n.type == 'BSDF_PRINCIPLED')
+    bsdf.inputs['Roughness'].default_value = 0.55
+    def attr(name):
+        n = nt.nodes.new('ShaderNodeAttribute')
+        n.attribute_name = name
+        return n
+    col, ao, wear = attr('Col'), attr('_AO'), attr('_WEAR')
+    mul = nt.nodes.new('ShaderNodeVectorMath'); mul.operation = 'SCALE'
+    add = nt.nodes.new('ShaderNodeVectorMath'); add.operation = 'ADD'
+    wsc = nt.nodes.new('ShaderNodeMath'); wsc.operation = 'MULTIPLY'; wsc.inputs[1].default_value = 0.22
+    nt.links.new(col.outputs['Color'], mul.inputs[0])
+    nt.links.new(ao.outputs['Fac'], mul.inputs['Scale'])
+    nt.links.new(wear.outputs['Fac'], wsc.inputs[0])
+    nt.links.new(mul.outputs[0], add.inputs[0])
+    nt.links.new(wsc.outputs[0], add.inputs[1])
+    nt.links.new(add.outputs[0], bsdf.inputs['Base Color'])
+    for a in ALL:
+        a.ob.data.materials.clear()
+        a.ob.data.materials.append(mat)
+    sun = bpy.data.lights.new('soleil', 'SUN'); sun.energy = 3.0; sun.angle = 0.2
+    so = bpy.data.objects.new('soleil', sun); so.rotation_euler = (0.7, 0.25, 0.5)
+    bpy.context.scene.collection.objects.link(so)
+    bpy.ops.object.select_all(action='DESELECT')
+
 def export(path, blend_path=None):
     import os
     for a in ALL:
@@ -412,8 +472,27 @@ def export(path, blend_path=None):
     if blend_path:
         os.makedirs(os.path.dirname(blend_path), exist_ok=True)
         # dans le fichier .blend, les modèles sont rangés en grille et passés en Z vers le haut pour Blender
-        for i, a in enumerate(ALL):
-            a.ob.rotation_euler = (math.pi / 2, 0, 0)
-            a.ob.location = ((i % 12) * 2.5, -(i // 12) * 2.5, 0)
+        # rangée par rangée, chaque modèle espacé selon sa taille
+        x = y = depth = 0.0
+        small = all(max(a.ob.dimensions) < 2 for a in ALL)
+        gap, width = (0.35, 7.0) if small else (0.8, 26.0)
+        for a in ALL:
+            v = [c.co for c in a.ob.data.vertices]
+            x0, x1 = min(c.x for c in v), max(c.x for c in v)
+            z0, z1 = min(c.z for c in v), max(c.z for c in v)
+            y0 = min(c.y for c in v)
+            turn = a.name[:2] == 'w_'            # les armes sont montrées de profil
+            w, d = (z1 - z0, x1 - x0) if turn else (x1 - x0, z1 - z0)
+            if x > 0 and x + w > width:
+                x, y, depth = 0.0, y - depth - gap, 0.0
+            a.ob.rotation_euler = (math.pi / 2, 0, math.pi / 2 if turn else math.pi)
+            # repère Blender : le Y du jeu devient Z ; la face avant (-Z du jeu) regarde vers -Y
+            if turn:
+                a.ob.location = (x - z0, y, -y0)
+            else:
+                a.ob.location = (x + x1, y + z0, -y0)
+            x += w + gap
+            depth = max(depth, d, 0.45 if small else 1.0)
+        preview()
         bpy.ops.wm.save_as_mainfile(filepath=blend_path, compress=True)
     print(f'{path}: {len(ALL)} modèles, {tris} triangles, {os.path.getsize(path) // 1024} Ko')
