@@ -206,6 +206,7 @@ export function rollNade() { const x = rand(); return x < 0.5 ? 'frag' : x < 0.7
 const nadeGeoCache = {};
 export function nadeGeo(type) {
   if (nadeGeoCache[type]) return nadeGeoCache[type];
+  if (hasModel('n_' + type)) { const g = modelGeo('n_' + type, {}, 0.8); g.userData.shared = true; return (nadeGeoCache[type] = g); }
   const b = new ColorBuilder();
   const N = NADES[type], dark = 0x2a2d30, steel = 0x9aa0a8;
   if (type === 'frag') {
@@ -233,6 +234,7 @@ export function randomWeaponKey(r) { return WEAPON_KEYS[Math.floor(r() * WEAPON_
 // Le canon pointe vers -Z, la poignée est à l'origine. Un seul maillage par arme (couleurs par sommet).
 import { ColorBuilder, roundedBox } from './geo.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { hasModel, modelGeo, MODELS } from './models.js';
 
 let wMat = null;
 const wMatGet = () => wMat || (wMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.55 }));
@@ -243,9 +245,31 @@ const BARREL_Y = { melee: 0.0, pistol: 0.075, smg: 0.055, shotgun: 0.085, rifle:
 const MAG_POS = { pistol: [0, -0.03, 0.0], smg: [0, -0.07, -0.13], shotgun: [0, -0.03, -0.12], rifle: [0, -0.09, -0.17], sniper: [0, -0.04, -0.1] };
 export const muzzleZ = (key) => { const W = WEAPONS[key]; return (MUZZLE_Z[W.model] ?? -0.3) * (W.len || 1) - (W.sup ? 0.13 : 0); };
 
+// bandes de rareté (plus nombreuses quand la rareté monte)
+function rarityBands(x, W, model, acc, L) {
+  const RX = [Math.PI / 2, 0, 0], by = BARREL_Y[model];
+  if (model === 'melee') for (let i = 0; i <= W.rar; i++) x.cyl(0.023, 0.023, 0.012, acc, [0, 0, 0.1 - i * 0.03], RX, 10);
+  else for (let i = 0; i <= W.rar; i++) x.box(0.066 + (model === 'pistol' ? -0.016 : 0), 0.012, 0.014, acc, [0, by + (model === 'pistol' ? 0.0 : -0.01), -0.05 * L - i * 0.03]);
+}
+
+// modèle Blender (blender/weapons.py) : rôle 1 = teinte de la carcasse, rôle 2 = couleur de rareté
+function blenderWeaponGeo(key, rar) {
+  const W = WEAPONS[key];
+  const acc = (RARITIES[rar] || RARITIES[0]).color;
+  const base = modelGeo('w_' + key, { 1: W.body ?? 0x34383e, 2: acc }, 0.85);
+  if (W.model !== 'melee') return base;   // armes à feu : la rareté colore déjà la poignée, le chargeur ou la lunette
+  const x = new ColorBuilder();
+  rarityBands(x, { rar }, W.model, acc, W.len || 1);
+  const extra = x.build();
+  const geo = mergeGeometries([base, extra]) || base;
+  base.dispose(); extra.dispose();
+  return geo;
+}
+
 function buildWeaponGeo(key, rar = 0) {
   const W = WEAPONS[key];
   const model = W.model;
+  if (hasModel('w_' + key)) { const g = blenderWeaponGeo(key, rar); g.userData.shared = true; return g; }
   const b = new ColorBuilder();
   const dark = 0x1f2226, mid = W.body ?? 0x34383e, steel = 0x7d838c, acc = (RARITIES[rar] || RARITIES[0]).color, wood = W.body === 0x6b4226 ? 0x5a3520 : 0x6b4226, rub = 0x141414, red = 0xff3030;
   const RX = [Math.PI / 2, 0, 0];
@@ -390,7 +414,7 @@ function buildWeaponGeo(key, rar = 0) {
 
 export function weaponModel(key, rar = 0) {
   if (!WEAPONS[key]) key = 'pistol';
-  const ck = key + ':' + rar;
+  const ck = key + ':' + rar + (MODELS.enabled ? ':b' : '');
   if (!geoCache[ck]) geoCache[ck] = buildWeaponGeo(key, rar);
   const m = new THREE.Mesh(geoCache[ck], wMatGet());
   m.castShadow = true;
@@ -406,6 +430,11 @@ export function weaponModel(key, rar = 0) {
 let pickGeo = null;
 function pickupGeos() {
   if (pickGeo) return pickGeo;
+  if (hasModel('i_med')) {   // objets modélisés dans Blender (blender/props.py)
+    pickGeo = { med: modelGeo('i_med'), ammo: modelGeo('i_ammo'), bandage: modelGeo('i_bandage'), bigmed: modelGeo('i_bigmed'), armor: modelGeo('i_armor') };
+    for (const k in pickGeo) pickGeo[k].userData.shared = true;
+    return pickGeo;
+  }
   const med = new ColorBuilder();
   med.add(roundedBox(0.36, 0.22, 0.26, 0.04), 0xf2f2f2, [0, 0.3, 0]);
   med.add(roundedBox(0.3, 0.05, 0.27, 0.01), 0xe53935, [0, 0.3, 0]);
@@ -445,6 +474,11 @@ function pickupGeos() {
 let crateGeo = null;
 function crateGeos() {
   if (crateGeo) return crateGeo;
+  if (hasModel('i_wcrate')) {
+    crateGeo = { body: modelGeo('i_wcrate'), lid: modelGeo('i_wcrate_lid') };
+    crateGeo.body.userData.shared = crateGeo.lid.userData.shared = true;
+    return crateGeo;
+  }
   const OL = 0x4d5b2c, OLD = 0x3a4521, MET = 0x2b2f2a, Y = 0xf2b51d;
   const b = new ColorBuilder();
   b.add(roundedBox(1.0, 0.44, 0.6, 0.03), OL, [0, 0.27, 0]);

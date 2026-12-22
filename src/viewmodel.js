@@ -3,6 +3,7 @@
 // mais ça reste plus près que les murs (rayon du joueur 0,35 m), donc l'arme ne rentre jamais dans un mur.
 import * as THREE from 'three';
 import { ColorBuilder } from './geo.js';
+import { hasModel, modelGeo } from './models.js';
 import { weaponModel , WEAPONS} from './weapons.js';
 
 const S = 0.32;
@@ -10,6 +11,8 @@ const SIGHT_Y = { pistol: 0.115, smg: 0.19, shotgun: 0.135, rifle: 0.205, sniper
 const SKIN = 0xd9a07a, GLOVE = 0x23262b;
 
 function armGeo(sleeve) {
+  // bras et main gantée modélisés dans Blender (blender/characters.py)
+  if (hasModel('v_arm')) return modelGeo('v_arm', { 3: sleeve, 7: new THREE.Color(sleeve).multiplyScalar(0.7).getHex() }, 0.8);
   const b = new ColorBuilder();
   // avant-bras (manche) le long de -z, main au bout (z = 0)
   b.capsule(0.052, 0.34, sleeve, [0, 0, 0.24], [Math.PI / 2, 0, 0]);

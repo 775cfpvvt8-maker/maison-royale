@@ -10,6 +10,7 @@ import { HostNet, ClientNet, makeCode, MAX_PLAYERS } from './net.js';
 import { initAudio, setGunSamples, setVolumes } from './audio.js';
 import { setMusic, setMusicVolumes } from './music.js';
 import { GUN_SAMPLES } from './weapons.js';
+import { loadModels, MODELS } from './models.js';
 setGunSamples(GUN_SAMPLES);
 import { PLAYER_COLORS, botName, isTouchDevice, mulberry32 } from './util.js';
 
@@ -33,6 +34,7 @@ let quality = localStorage.getItem('mr_quality');
 if (!QUALITY[quality]) quality = touch ? 'moyen' : 'eleve';
 function applyQuality() {
   game.q = QUALITY[quality];
+  MODELS.enabled = quality !== 'bas';   // modèles Blender détaillés, sauf en qualité basse
   renderer.setPixelRatio(Math.min(devicePixelRatio, game.q.pixel));
   renderer.setSize(innerWidth, innerHeight);
   localStorage.setItem('mr_quality', quality);
@@ -155,12 +157,17 @@ function buildPlayers(humans, seed) {
 // options de la manche : mode de jeu, taille des équipes, difficulté des bots
 const roundOpts = () => ({ game: settings.mode, teamSize: settings.teamSize, diff: settings.diff, tod: settings.tod });
 
-function startGame(opts) {
+// modèles 3D détaillés faits dans Blender (public/models/*.glb), chargés dès l'ouverture du menu
+const modelsP = loadModels('./models/').catch(e => console.warn('modèles 3D', e));
+const waitModels = () => MODELS.ready || !MODELS.enabled ? Promise.resolve() : Promise.race([modelsP, new Promise(r => setTimeout(r, 8000))]);
+
+async function startGame(opts) {
   initAudio();
+  if (!touch) canvas.requestPointerLock?.();
+  if (!MODELS.ready && MODELS.enabled) { const b = $('btnSolo'); b && (b.disabled = true); await waitModels(); b && (b.disabled = false); }
   show(null);
   $('menu').classList.add('hidden');
   game.start(opts);
-  if (!touch) canvas.requestPointerLock?.();
   checkOrientation();
 }
 
@@ -384,7 +391,7 @@ function renderMenuBackground(dt) {
     menuCam = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.1, 100);
     menuScene.add(new THREE.HemisphereLight(0xffffff, 0x333344, 1.5));
     const dl = new THREE.DirectionalLight(0xffc890, 2.5); dl.position.set(3, 5, 4); menuScene.add(dl);
-    import('./character.js').then(({ Character }) => {
+    Promise.all([import('./character.js'), modelsP]).then(([{ Character }]) => {
       const cols = [0xff6b35, 0x3d8bff, 0x2ecc71];
       const keys = ['rifle', 'shotgun', 'sniper'];
       menuCharClass = Character;

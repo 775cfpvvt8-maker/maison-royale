@@ -3,6 +3,8 @@
 import * as THREE from 'three';
 import { weaponModel } from './weapons.js';
 import { ColorBuilder, roundedBox } from './geo.js';
+import { hasModel, modelGeo } from './models.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const SKINS = [0xf3cfae, 0xe2b08a, 0xc68a5f, 0x9a6544, 0x6b4430, 0xf7dcc4];
 const HAIRS = [0x2b1a0e, 0x5a3311, 0xd9a441, 0x161616, 0x8b2e16, 0xd8d2c8];
@@ -40,6 +42,11 @@ export class Character {
     this.root = new THREE.Group();
     this.body = new THREE.Group();
     this.root.add(this.body);
+    if (hasModel('c_torso')) {   // modèle détaillé fait dans Blender (blender/characters.py)
+      this._blender({ skin, hairC, shirt, pants, vest, hairStyle, hasPads, hasPack });
+      this._finish();
+      return;
+    }
 
     // ---------------- bassin
     this.hips = new THREE.Group();
@@ -189,6 +196,50 @@ export class Character {
       this.arms.push({ shoulder, elbow });
     }
 
+    this._finish();
+  }
+
+  _blender(c) {
+    const roles = {
+      1: c.skin, 2: c.hairC, 3: c.shirt, 4: c.pants, 5: c.vest, 6: darker(c.vest, 0.55), 7: darker(c.shirt, 0.8), 8: darker(c.pants, 0.8),
+      9: darker(c.shirt, 0.9), 10: darker(c.shirt, 0.75), 11: darker(c.vest, 0.7), 12: darker(c.hairC, 0.8),
+    };
+    const part = (...names) => {
+      const gs = names.filter(Boolean).map(n => modelGeo(n, roles, 0.9)).filter(Boolean);
+      if (gs.length === 1) return gs[0];
+      const g = mergeGeometries(gs); gs.forEach(x => x.dispose()); return g;
+    };
+    const put = (geo, parent) => {
+      const m = new THREE.Mesh(geo, mat());
+      m.castShadow = true; m.receiveShadow = true;
+      parent.add(m);
+      return m;
+    };
+    this.hips = new THREE.Group(); this.hips.position.y = 0.92; this.body.add(this.hips);
+    put(part('c_hips'), this.hips);
+    this.legs = [];
+    for (const side of [-1, 1]) {
+      const thigh = new THREE.Group(); thigh.position.set(side * 0.1, -0.04, 0); this.hips.add(thigh);
+      put(part(side < 0 ? 'c_thigh_L' : 'c_thigh_R'), thigh);
+      const knee = new THREE.Group(); knee.position.y = -0.42; thigh.add(knee);
+      put(part('c_shin', c.hasPads && 'c_pads'), knee);
+      this.legs.push({ thigh, knee });
+    }
+    this.spine = new THREE.Group(); this.spine.position.y = 0.98; this.body.add(this.spine);
+    put(part('c_torso', c.hasPack && 'c_pack'), this.spine);
+    this.head = new THREE.Group(); this.head.position.y = 0.72; this.spine.add(this.head);
+    put(part('c_head', hasModel('c_hair' + c.hairStyle) ? 'c_hair' + c.hairStyle : 'c_hair0'), this.head);
+    this.arms = [];
+    for (const side of [-1, 1]) {
+      const shoulder = new THREE.Group(); shoulder.position.set(side * 0.25, 0.46, 0); this.spine.add(shoulder);
+      put(part(side < 0 ? 'c_upper_L' : 'c_upper_R'), shoulder);
+      const elbow = new THREE.Group(); elbow.position.y = -0.3; shoulder.add(elbow);
+      put(part(side < 0 ? 'c_fore_L' : 'c_fore_R'), elbow);
+      this.arms.push({ shoulder, elbow });
+    }
+  }
+
+  _finish() {
     // ---------------- arme
     this.gunPivot = new THREE.Group();
     this.gunPivot.position.set(0.0, 0.42, 0);

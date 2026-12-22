@@ -58,6 +58,11 @@ Zombies are entities with `isZ: true, isBot: true`. Their shared-geometry `Zombi
 - Never create coplanar faces, for example a wall face under a door or window frame. They z-fight visibly on phones.
 - `physics.js`: static AABB boxes in a spatial grid. Characters are circles (`PLAYER_RADIUS` 0.35). Boxes carry `solid` (blocks movement) and `bullet` (blocks shots) flags. Windows block movement but not bullets until broken. Doors toggle between an open box and a closed box.
 
+**Modèles Blender (`blender/`).** Les armes, personnages, zombies, bras FPS, meubles et objets à ramasser détaillés sont modélisés en Python dans Blender (`weapons.py`, `characters.py`, `props.py`, outils dans `lib.py`), avec occlusion ambiante cuite par sommet. `BLENDER_PY=<python avec bpy> ./blender/construire.sh [armes|persos|decor]` régénère `public/models/*.glb` (compressés meshopt) et les fichiers ouvrables `blender/blend/*.blend`.
+- `src/models.js` charge les GLB (`loadModels`, `hasModel`, `modelGeo(name, roles)`). Les sommets portent un rôle (`_ROLE`) remplacé par une couleur du jeu (peau, tenue, rareté…).
+- Chaque module garde son ancien modèle en code en secours : si le GLB manque ou en qualité `bas` (`MODELS.enabled = false`).
+- Dans `props.js`, les versions Blender tirent exactement les mêmes nombres aléatoires que les anciennes, pour que la carte reste identique entre joueurs.
+
 **Other modules.**
 - `weapons.js`: weapons, rarities, attachments, grenades, heals.
 - `viewmodel.js`: the first-person gun.

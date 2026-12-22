@@ -2,6 +2,8 @@
 // Points gagnés en touchant / tuant, à dépenser dans la boîte mystère, les armes au mur, les atouts et la forge.
 // Un joueur à terre peut être réanimé par un allié ; la partie s'arrête quand tout le monde est à terre.
 import * as THREE from 'three';
+import { hasModel, modelGeo } from './models.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ColorBuilder, roundedBox } from './geo.js';
 import { WEAPONS, RARITIES, NADES, wstats, rollWeapon, weaponModel } from './weapons.js';
 import { clamp, angleLerp, angleDiff, mulberry32 } from './util.js';
@@ -78,8 +80,25 @@ const BLOOD = 0x5a0f0f, DARK = 0x16120e;
 let zMat = null, eyeMat = null, eyeGeo = null;
 const zGeos = [];
 function sharedGeo(g) { g.userData.shared = true; return g; }
+// modèle Blender (blender/characters.py) : rôles 1 peau, 2 cheveux, 3 chemise, 4 pantalon
+function blenderVariant(V) {
+  const R = (top, leg) => ({ 1: V.skin, 2: V.hair, 3: top, 4: leg });
+  const cloth = R(V.shirt, V.pants);
+  const part = (roles, ...names) => {
+    const gs = names.filter(Boolean).map(n => modelGeo(n, roles, 0.9));
+    const g = gs.length === 1 ? gs[0] : mergeGeometries(gs);
+    if (gs.length > 1) gs.forEach(x => x.dispose());
+    return sharedGeo(g);
+  };
+  return {
+    hips: part(cloth, 'z_hips'), thigh: part(cloth, 'z_thigh'), shin: part(R(V.shirt, V.bare ? V.skin : V.pants), 'z_shin'),
+    torso: part(cloth, 'z_torso', V.tie && 'z_tie', V.overalls && 'z_overalls'), head: part(cloth, 'z_head'),
+    upper: part(R(V.bare ? V.skin : V.shirt, V.pants), 'z_upper'), fore: part(cloth, 'z_fore'),
+  };
+}
 function buildVariant(v) {
   const V = VARIANTS[v];
+  if (hasModel('z_torso')) return blenderVariant(V);
   const G = {};
   { const b = new ColorBuilder();
     b.add(roundedBox(0.34, 0.2, 0.22, 0.06), V.pants, [0, 0, 0]);

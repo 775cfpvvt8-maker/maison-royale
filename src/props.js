@@ -2,6 +2,7 @@
 // centré, le dos vers +Z et la face avant vers -Z. Chaque fonction renvoie une géométrie colorée.
 import * as THREE from 'three';
 import { ColorBuilder, roundedBox } from './geo.js';
+import { hasModel, modelGeoFit } from './models.js';
 
 const C = () => new ColorBuilder();
 const rb = (b, w, h, d, col, x, y, z, r = 0.03, rot) => b.add(roundedBox(w, h, d, r), col, [x, y, z], rot);
@@ -12,7 +13,7 @@ export const PAL = {
   concrete: 0x9a9b9d, glassDark: 0x22313f, felt: 0x1f6b45, cream: 0xf3ead7,
 };
 
-export function sofa(w, d, color, accent) {
+function sofa_(w, d, color, accent) {
   const b = C();
   const legs = PAL.black;
   rb(b, w, 0.22, d, dk(color, 0.85), 0, 0.2, 0, 0.05);             // base
@@ -27,7 +28,7 @@ export function sofa(w, d, color, accent) {
   return b.build();
 }
 
-export function coffeeTable(w, d) {
+function coffeeTable_(w, d) {
   const b = C();
   rb(b, w, 0.05, d, PAL.oak, 0, 0.4, 0, 0.02);
   rb(b, w - 0.1, 0.03, d - 0.1, PAL.walnut, 0, 0.12, 0, 0.01);
@@ -39,7 +40,7 @@ export function coffeeTable(w, d) {
   return b.build();
 }
 
-export function tvUnit(w, d) {
+function tvUnit_(w, d) {
   const b = C();
   rb(b, w, 0.42, d, PAL.walnut, 0, 0.27, 0, 0.02);
   for (let i = 0; i < 3; i++) rb(b, w / 3 - 0.03, 0.34, 0.02, PAL.oak, -w / 3 + i * w / 3, 0.27, -d / 2 - 0.005, 0.005);
@@ -53,7 +54,7 @@ export function tvUnit(w, d) {
   return b.build();
 }
 
-export function bookshelf(w, d, rnd) {
+function bookshelf_(w, d, rnd) {
   const b = C();
   const h = 1.95, wood = PAL.oak;
   rb(b, 0.03, h, d, wood, -w / 2 + 0.015, h / 2, 0, 0.005); rb(b, 0.03, h, d, wood, w / 2 - 0.015, h / 2, 0, 0.005);
@@ -76,7 +77,7 @@ export function bookshelf(w, d, rnd) {
   return b.build();
 }
 
-export function bed(w, d, color, rnd) {
+function bed_(w, d, color, rnd) {
   const b = C();
   rb(b, w + 0.08, 0.28, d + 0.04, PAL.walnut, 0, 0.18, 0, 0.03);
   rb(b, w, 0.22, d - 0.06, PAL.white, 0, 0.42, -0.02, 0.06);                 // matelas
@@ -89,7 +90,7 @@ export function bed(w, d, color, rnd) {
   return b.build();
 }
 
-export function nightstand() {
+function nightstand_() {
   const b = C();
   rb(b, 0.45, 0.5, 0.4, PAL.oak, 0, 0.3, 0, 0.02);
   rb(b, 0.4, 0.18, 0.02, PAL.walnut, 0, 0.42, -0.2, 0.005); b.box(0.1, 0.015, 0.02, PAL.gold, [0, 0.42, -0.215]);
@@ -100,7 +101,7 @@ export function nightstand() {
   return b.build();
 }
 
-export function wardrobe(w, d) {
+function wardrobe_(w, d) {
   const b = C();
   rb(b, w, 2.05, d, PAL.white, 0, 1.06, 0, 0.02);
   b.box(0.008, 1.95, 0.01, 0xcfcfcf, [0, 1.06, -d / 2 - 0.003]);
@@ -109,7 +110,7 @@ export function wardrobe(w, d) {
   return b.build();
 }
 
-export function kitchenRun(w, d, rnd) {
+function kitchenRun_(w, d, rnd) {
   const b = C();
   const front = [0x2f3b45, 0xe9e5dc, 0x55664a][Math.floor(rnd() * 3)];
   rb(b, w, 0.82, d - 0.04, front, 0, 0.47, 0.02, 0.01);
@@ -141,7 +142,7 @@ export function kitchenRun(w, d, rnd) {
   return b.build();
 }
 
-export function fridge(w, d) {
+function fridge_(w, d) {
   const b = C();
   rb(b, w, 1.9, d, PAL.steel, 0, 0.95, 0, 0.03);
   b.box(w - 0.02, 0.008, 0.01, 0x6b7076, [0, 1.25, -d / 2 - 0.002]);
@@ -151,7 +152,7 @@ export function fridge(w, d) {
   return b.build();
 }
 
-export function diningTable(w, d) {
+function diningTable_(w, d) {
   const b = C();
   rb(b, w, 0.05, d, PAL.oak, 0, 0.74, 0, 0.02);
   for (const x of [-w / 2 + 0.12, w / 2 - 0.12]) { b.box(0.05, 0.7, 0.05, PAL.black, [x, 0.36, -d / 2 + 0.12]); b.box(0.05, 0.7, 0.05, PAL.black, [x, 0.36, d / 2 - 0.12]); b.box(0.04, 0.04, d - 0.24, PAL.black, [x, 0.05, 0]); }
@@ -160,7 +161,7 @@ export function diningTable(w, d) {
   return b.build();
 }
 
-export function chair(color = PAL.oak) {
+function chair_(color = PAL.oak) {
   const b = C();
   rb(b, 0.44, 0.05, 0.44, color, 0, 0.46, 0, 0.02);
   rb(b, 0.42, 0.36, 0.04, color, 0, 0.72, 0.2, 0.02, [-0.1, 0, 0]);
@@ -168,7 +169,7 @@ export function chair(color = PAL.oak) {
   return b.build();
 }
 
-export function bathtub(w, d) {
+function bathtub_(w, d) {
   const b = C();
   rb(b, w, 0.58, d, PAL.white, 0, 0.29, 0, 0.08);
   rb(b, w - 0.16, 0.04, d - 0.16, 0x9ac7d8, 0, 0.5, 0, 0.06); // eau
@@ -177,7 +178,7 @@ export function bathtub(w, d) {
   return b.build();
 }
 
-export function toilet() {
+function toilet_() {
   const b = C();
   b.cyl(0.14, 0.12, 0.38, PAL.white, [0, 0.19, -0.05], [0, 0, 0], 16);
   b.cyl(0.2, 0.18, 0.06, PAL.white, [0, 0.41, -0.08], [0, 0, 0], 18);
@@ -187,7 +188,7 @@ export function toilet() {
   return b.build();
 }
 
-export function vanity(w) {
+function vanity_(w) {
   const b = C();
   rb(b, w, 0.55, 0.46, PAL.walnut, 0, 0.55, 0, 0.02);
   rb(b, w + 0.02, 0.05, 0.48, PAL.white, 0, 0.85, 0, 0.01);
@@ -198,7 +199,7 @@ export function vanity(w) {
   return b.build();
 }
 
-export function desk(w, d, rnd) {
+function desk_(w, d, rnd) {
   const b = C();
   rb(b, w, 0.04, d, PAL.white, 0, 0.74, 0, 0.01);
   for (const x of [-w / 2 + 0.05, w / 2 - 0.05]) { b.box(0.04, 0.72, d - 0.1, PAL.black, [x, 0.36, 0]); }
@@ -216,7 +217,7 @@ export function desk(w, d, rnd) {
   return b.build();
 }
 
-export function officeChair(color) {
+function officeChair_(color) {
   const b = C();
   rb(b, 0.5, 0.08, 0.48, color, 0, 0.5, 0, 0.03);
   rb(b, 0.46, 0.6, 0.08, color, 0, 0.88, 0.24, 0.04, [-0.12, 0, 0]);
@@ -226,7 +227,7 @@ export function officeChair(color) {
   return b.build();
 }
 
-export function poolTable(w, d) {
+function poolTable_(w, d) {
   const b = C();
   rb(b, w, 0.18, d, PAL.walnut, 0, 0.72, 0, 0.04);
   b.box(w - 0.2, 0.02, d - 0.2, PAL.felt, [0, 0.815, 0]);
@@ -237,7 +238,7 @@ export function poolTable(w, d) {
   return b.build();
 }
 
-export function arcade(color) {
+function arcade_(color) {
   const b = C();
   rb(b, 0.7, 1.8, 0.75, PAL.black, 0, 0.9, 0, 0.03);
   rb(b, 0.72, 0.14, 0.4, color, 0, 1.7, -0.18, 0.02);
@@ -249,7 +250,7 @@ export function arcade(color) {
   return b.build();
 }
 
-export function crate(s) {
+function crate_(s) {
   const b = C();
   const wood = 0xa47a48, dark = 0x6e4f2c;
   b.box(s, s, s, wood, [0, s / 2, 0]);
@@ -267,7 +268,7 @@ export function crate(s) {
   return b.build();
 }
 
-export function barrel(color = 0x2e6da4) {
+function barrel_(color = 0x2e6da4) {
   const b = C();
   b.cyl(0.3, 0.3, 0.9, color, [0, 0.45, 0], [0, 0, 0], 18);
   for (const y of [0.15, 0.45, 0.75]) b.add(new THREE.TorusGeometry(0.302, 0.015, 4, 20), dk(color, 0.6), [0, y, 0], [Math.PI / 2, 0, 0]);
@@ -275,7 +276,7 @@ export function barrel(color = 0x2e6da4) {
   return b.build();
 }
 
-export function plant(rnd, big = false) {
+function plant_(rnd, big = false) {
   const b = C();
   const pot = [0xb5563a, PAL.white, 0x2b2b2b, 0xc9b79c][Math.floor(rnd() * 4)];
   const h = big ? 0.5 : 0.36;
@@ -289,7 +290,7 @@ export function plant(rnd, big = false) {
   return b.build();
 }
 
-export function floorLamp() {
+function floorLamp_() {
   const b = C();
   b.cyl(0.16, 0.18, 0.03, PAL.black, [0, 0.015, 0], [0, 0, 0], 16);
   b.cyl(0.012, 0.012, 1.5, PAL.black, [0, 0.77, 0]);
@@ -300,7 +301,7 @@ export function floorLamp() {
 export function rugBorder() { return null; }
 
 // --------------------------------------------------------------- extérieur
-export function car(color) {
+function car_(color) {
   const b = C();
   const glass = 0x1d2a36, tire = 0x141414, rim = 0xc9ced4, chrome = 0xd8dde2;
   rb(b, 1.8, 0.6, 4.3, color, 0, 0.62, 0, 0.18);                     // carrosserie
@@ -544,3 +545,60 @@ export function pendant(color = PAL.black) {
   b.cyl(0.2, 0.2, 0.01, 0xfff3d1, [0, -1.11, 0], [0, 0, 0], 18);
   return b.build();
 }
+
+// ---------------------------------------------------------------- modèles Blender (blender/props.py)
+// Si public/models/decor.glb est chargé, chaque meuble utilise le modèle détaillé, étiré à la taille voulue.
+// Les fonctions qui tirent des nombres aléatoires les tirent quand même (même carte pour tous les joueurs).
+const BL = (name, roles, sx = 1, sy = 1, sz = 1) => hasModel(name) ? modelGeoFit(name, roles, sx, sy, sz, 0.9) : null;
+const drain = (g) => { g.dispose(); };
+// mémorise le premier tirage pour choisir la variante sans tirer un nombre de plus
+const rec = (rnd) => { const f = () => { const v = rnd(); if (f.first === undefined) f.first = v; return v; }; return f; };
+export function sofa(w, d, color, accent) { return BL('p_sofa', { 1: color, 2: accent }, w / 2.3, 1, d / 0.95) || sofa_(w, d, color, accent); }
+export function coffeeTable(w, d) { return BL('p_coffee', {}, w / 1.1, 1, d / 0.65) || coffeeTable_(w, d); }
+export function tvUnit(w, d) { return BL('p_tv', {}, w / 1.9, 1, d / 0.45) || tvUnit_(w, d); }
+export function bookshelf(w, d, rnd) {
+  const rr = rec(rnd), old = bookshelf_(w, d, rr);
+  const g = BL(rr.first < 0.5 ? 'p_shelf0' : 'p_shelf1', {}, w / 1.4, 1, d / 0.36);
+  if (!g) return old;
+  drain(old); return g;
+}
+export function bed(w, d, color, rnd) {
+  const old = bed_(w, d, color, rnd);
+  const g = BL('p_bed', { 1: color, 2: dk(color, 0.75) }, w / 1.6, 1, d / 2.05);
+  if (!g) return old;
+  drain(old); return g;
+}
+export function nightstand() { return BL('p_night') || nightstand_(); }
+export function wardrobe(w, d) { return BL('p_wardrobe', {}, w / 1.4, 1, d / 0.62) || wardrobe_(w, d); }
+export function kitchenRun(w, d, rnd) {
+  const rr = rec(rnd), old = kitchenRun_(w, d, rr);
+  const g = BL('p_kitchen', { 1: [0x2f3b45, 0xe9e5dc, 0x55664a][Math.floor(rr.first * 3)] }, w / 2.4, 1, d / 0.65);
+  if (!g) return old;
+  drain(old); return g;
+}
+export function fridge(w, d) { return BL('p_fridge', {}, w / 0.8, 1, d / 0.72) || fridge_(w, d); }
+export function diningTable(w, d) { return BL('p_dining', {}, w / 1.8, 1, d / 0.95) || diningTable_(w, d); }
+export function chair(color = PAL.oak) { return BL('p_chair', { 1: color }) || chair_(color); }
+export function bathtub(w, d) { return BL('p_bath', {}, w / 1.75, 1, d / 0.82) || bathtub_(w, d); }
+export function toilet() { return BL('p_toilet') || toilet_(); }
+export function vanity(w) { return BL('p_vanity', {}, w / 0.9) || vanity_(w); }
+export function desk(w, d, rnd) {
+  const old = desk_(w, d, rnd);
+  const g = BL('p_desk', {}, w / 1.5, 1, d / 0.72);
+  if (!g) return old;
+  drain(old); return g;
+}
+export function officeChair(color) { return BL('p_ochair', { 1: color }) || officeChair_(color); }
+export function poolTable(w, d) { return BL('p_pool', {}, w / 2.5, 1, d / 1.4) || poolTable_(w, d); }
+export function arcade(color) { return BL('p_arcade', { 1: color }) || arcade_(color); }
+export function crate(s) { return BL('p_crate', {}, s, s, s) || crate_(s); }
+export function barrel(color = 0x2e6da4) { return BL('p_barrel', { 1: color }) || barrel_(color); }
+export function plant(rnd, big = false) {
+  const rr = rec(rnd), old = plant_(rr, big);
+  const pot = [0xb5563a, PAL.white, 0x2b2b2b, 0xc9b79c][Math.floor(rr.first * 4)];
+  const g = BL(big ? 'p_plant_b' : 'p_plant_s', { 1: pot });
+  if (!g) return old;
+  drain(old); return g;
+}
+export function floorLamp() { return BL('p_lamp') || floorLamp_(); }
+export function car(color) { return BL('p_car', { 1: color }) || car_(color); }
